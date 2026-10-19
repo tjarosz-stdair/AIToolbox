@@ -20,7 +20,8 @@ public sealed class DuctworkJobsController(
     CountSheetRepository countSheets,
     ActivityRepository activity,
     VisionRepository vision,
-    ReportService reports) : DuctworkUserApiController
+    ReportService reports,
+    DuctworkPaging paging) : DuctworkUserApiController
 {
     // ------------------------------------------------------------------ jobs
 
@@ -223,19 +224,30 @@ public sealed class DuctworkJobsController(
 
     // ------------------------------------------------------------------ what was found, and the count sheet
 
+    /// <summary>
+    /// One page of a job's items, in id order, with how many there are in all and where the next page starts. A page is never a silent cut-off: the answer
+    /// always says whether there is more (<c>nextAfter</c> is null only on the last page) and what the total is, so a caller can show that it has not
+    /// been given everything. Send <c>after</c> from the previous page to get the next one. The page size is held to the server's configured maximum.
+    /// </summary>
     [HttpGet("{jobId:long}/entities")]
     public async Task<IActionResult> ListEntities(long jobId, [FromQuery] long? buildingTypeId, [FromQuery] string? reviewStatus, [FromQuery] string? disposition,
-        [FromQuery] long? taskId, [FromQuery] int? limit, CancellationToken ct)
+        [FromQuery] long? taskId, [FromQuery] int? limit, [FromQuery] long? after, CancellationToken ct)
     {
         await RequireMemberAsync(jobs, jobId, Email, ct);
-        return Json(await entities.ListByJobAsync(jobId, new EntityFilter
+        var pageSize = Math.Clamp(limit ?? 1000, 1, paging.MaxPageSize);
+        var filter = new EntityFilter
         {
             BuildingTypeId = buildingTypeId,
             ReviewStatus = DuctworkParse.OptionalEnum<ReviewStatus>(reviewStatus, "review status"),
             Disposition = DuctworkParse.OptionalEnum<Disposition>(disposition, "disposition"),
-            ProcessingTaskId = taskId,
-            Limit = Math.Clamp(limit ?? 1000, 1, 5000)
-        }, ct));
+            ProcessingTaskId = taskId
+        };
+
+        // One more than the page, to know whether another page exists without a second round trip.
+        var rows = await entities.ListByJobAsync(jobId, filter with { Limit = pageSize + 1, AfterEntityId = after }, ct);
+        var items = rows.Take(pageSize).ToList();
+        var total = await entities.CountByJobAsync(jobId, filter, ct);
+        return Json(new { items, total, pageSize, nextAfter = rows.Count > pageSize ? items[^1].EntityId : (long?)null });
     }
 
     /// <summary>The computed count sheet: extended quantities, job totals, and what is still to be determined.</summary>

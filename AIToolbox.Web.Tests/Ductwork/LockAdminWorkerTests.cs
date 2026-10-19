@@ -240,7 +240,7 @@ public class WorkerApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabas
         var stolen = await RunAsync(() => _h.WorkerApi(body: Body(json)).Result(claimed["taskId"].GetInt64(), "w2", null, default));
 
         Assert.False(stolen.Ok);
-        Assert.Equal(0, (await RunAsync(() => _h.JobsApi(Viewer).ListEntities(id, null, null, null, null, null, default))).Body.GetArrayLength());
+        Assert.Equal(0, (await RunAsync(() => _h.JobsApi(Viewer).ListEntities(id, null, null, null, null, null, null, default)))["items"].GetArrayLength());
     }
 
     [Fact]
@@ -258,7 +258,7 @@ public class WorkerApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabas
         var garbage = await RunAsync(() => _h.WorkerApi(body: Body("{ not json")).Result(taskId, "w1", null, default));
         Assert.Equal((422, "result-rejected"), (garbage.Status, garbage.Code));
 
-        Assert.Equal(0, (await RunAsync(() => _h.JobsApi(Viewer).ListEntities(id, null, null, null, null, null, default))).Body.GetArrayLength());
+        Assert.Equal(0, (await RunAsync(() => _h.JobsApi(Viewer).ListEntities(id, null, null, null, null, null, null, default)))["items"].GetArrayLength());
     }
 
     [Fact]

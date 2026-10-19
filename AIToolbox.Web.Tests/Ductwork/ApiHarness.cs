@@ -147,9 +147,12 @@ public sealed class ApiHarness(DuctworkDatabase db)
         return controller;
     }
 
+    /// <summary>The paging limits the controllers run with. Tests that need a small page set it.</summary>
+    public DuctworkPaging Paging { get; init; } = new();
+
     public DuctworkJobsController JobsApi(string email, string? tab = null, long? fencing = null, bool admin = false, ReportService? reports = null) =>
         With(new DuctworkJobsController(JobRepo, LockService, TaskRepo, new EntityRepository(Open), new CountSheetRepository(Open),
-            new ActivityRepository(Open, Locks.HeartbeatInterval), new VisionRepository(Open), reports ?? Reports()), Person(email, admin), tab ?? NewTab(), fencing);
+            new ActivityRepository(Open, Locks.HeartbeatInterval), new VisionRepository(Open), reports ?? Reports(), Paging), Person(email, admin), tab ?? NewTab(), fencing);
 
     /// <summary>The report service over this harness's database and drawing folder. Pass renderers to replace the real ones.</summary>
     public ReportService Reports(IEnumerable<IReportRenderer>? renderers = null) =>

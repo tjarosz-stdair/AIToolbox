@@ -39,10 +39,11 @@ export function makePdf(pages = 2) {
   return Buffer.from(out, "latin1");
 }
 
-const shell = (page, extra = "") => `<!doctype html><html><head><meta charset="utf-8"><title>smoke</title>
+const shell = (page, extra = "", q = new URLSearchParams()) => `<!doctype html><html><head><meta charset="utf-8"><title>smoke</title>
 <link rel="stylesheet" href="/css/ductwork.css"></head><body>
 <div id="dw-boot" hidden data-api="/ductwork/api" data-base="/Ductwork" data-job-id="${page === "job" ? 1 : 0}" data-email="owner@example.com" data-admin="true"
- data-pdfjs="/lib/pdfjs/pdf.min.mjs" data-pdfjs-worker="/lib/pdfjs/pdf.worker.min.mjs"></div>
+ data-pdfjs="/lib/pdfjs/pdf.min.mjs" data-pdfjs-worker="/lib/pdfjs/pdf.worker.min.mjs"
+ data-review-max-items="${q.get("maxItems") || 50000}" data-page-size="${q.get("pageSize") || 1000}"></div>
 <form id="dw-token-form"><input name="__RequestVerificationToken" value="test-token"></form>
 <main class="container-fluid app-shell" style="padding:1rem"><div id="dw-app" data-page="${page}"></div></main>
 <script type="module" src="/js/ductwork/${{ job: "workbench", jobs: "jobs-list", admin: "admin", archives: "archives" }[page]}.js"></script>${extra}</body></html>`;
@@ -94,7 +95,7 @@ export function startServer(state = createState()) {
     try {
       if (p === "/__state") return json(res, 200, { violations: state.violations, calls: state.calls, entities: state.entities, lockHeld: state.lockHeld, job: state.job, uploads: [...state.uploads.values()].map((u) => ({ id: u.id, received: u.received, total: u.total })), files: state.files, sheets: state.sheets, types: state.types, findings: state.findings, rules: state.rules, tags: state.tags, approvals: state.approvals, steps: state.steps });
       if (p === "/Ductwork") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("jobs")); }
-      if (/^\/Ductwork\/Jobs\/\d+$/.test(p)) { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("job")); }
+      if (/^\/Ductwork\/Jobs\/\d+$/.test(p)) { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("job", "", url.searchParams)); }
       if (p === "/Ductwork/Archives") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("archives")); }
       if (p === "/Ductwork/Admin") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("admin")); }
       if (/\/files\/[^/]+\/content$/.test(p)) {
@@ -154,7 +155,14 @@ export function startServer(state = createState()) {
       if (route === "/jobs/1/lock") return json(res, 200, { holder: null, youHoldIt: state.lockHeld, fencingToken: state.lockHeld ? state.fencing : null, pendingRequest: null });
       if (route === "/jobs/1/sheets") return json(res, 200, state.sheets);
       if (route === "/jobs/1/files") return json(res, 200, state.files);
-      if (route === "/jobs/1/entities") return json(res, 200, state.entities);
+      if (route === "/jobs/1/entities") {
+        // Paged like the real API: in id order, with the total and where the next page starts (null on the last).
+        const after = Number(url.searchParams.get("after") || 0);
+        const size = Math.max(1, Number(url.searchParams.get("limit") || 1000));
+        const rest = state.entities.filter((e) => e.entityId > after).sort((a, b) => a.entityId - b.entityId);
+        const items = rest.slice(0, size);
+        return json(res, 200, { items, total: state.entities.length, pageSize: size, nextAfter: rest.length > size ? items[items.length - 1].entityId : null });
+      }
       if (route === "/jobs/1/building-types") return json(res, 200, state.types);
       if (route === "/jobs/1/findings") return json(res, 200, state.findings);
       if (route === "/jobs/1/rules") return json(res, 200, state.rules);

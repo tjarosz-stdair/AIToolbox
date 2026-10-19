@@ -361,8 +361,8 @@ public class UserApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabase>
         var sheet = await RunAsync(() => _h.JobsApi(Viewer).CountSheet(id, default));
         Assert.Equal(0, sheet["blocks"].GetArrayLength());
         Assert.True(sheet["isFinal"].GetBoolean());
-        Assert.Equal(0, (await RunAsync(() => _h.JobsApi(Viewer).ListEntities(id, null, null, null, null, null, default))).Body.GetArrayLength());
-        Assert.Equal(400, (await RunAsync(() => _h.JobsApi(Viewer).ListEntities(id, null, "Maybe", null, null, null, default))).Status);
+        Assert.Equal(0, (await RunAsync(() => _h.JobsApi(Viewer).ListEntities(id, null, null, null, null, null, null, default)))["items"].GetArrayLength());
+        Assert.Equal(400, (await RunAsync(() => _h.JobsApi(Viewer).ListEntities(id, null, "Maybe", null, null, null, null, default))).Status);
         Assert.Equal(404, (await RunAsync(() => _h.JobsApi(Stranger).CountSheet(id, default))).Status);
     }
 

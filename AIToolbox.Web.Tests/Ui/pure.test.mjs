@@ -522,3 +522,62 @@ test("settle runs once after a burst of requests", async () => {
 
   assert.equal(n, 1);
 });
+
+// ------------------------------------------------------------------ long lists in pages
+
+const pagesOf = (all, size) => async (after) => {
+  const rest = all.filter((e) => after == null || e.entityId > after);
+  const items = rest.slice(0, size);
+  return { items, total: all.length, pageSize: size, nextAfter: rest.length > size ? items[items.length - 1].entityId : null };
+};
+const entitiesUpTo = (n) => Array.from({ length: n }, (_, i) => ({ entityId: i + 1 }));
+
+test("a list is followed page by page until there is no next page, and is complete", async () => {
+  const { loadAllPages, truncationNotice } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/paging.js");
+  const load = await loadAllPages(pagesOf(entitiesUpTo(23), 5), { maxItems: 1000 });
+
+  assert.equal(load.items.length, 23);
+  assert.deepEqual([load.total, load.loaded, load.truncated, load.reason], [23, 23, false, null]);
+  assert.equal(truncationNotice(load), null);
+  assert.deepEqual(load.items.map((e) => e.entityId), entitiesUpTo(23).map((e) => e.entityId));   // in order, none twice
+});
+
+test("an empty job and an exact multiple of the page size are complete too", async () => {
+  const { loadAllPages } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/paging.js");
+
+  assert.equal((await loadAllPages(pagesOf([], 5), { maxItems: 100 })).truncated, false);
+  const exact = await loadAllPages(pagesOf(entitiesUpTo(10), 5), { maxItems: 100 });
+  assert.deepEqual([exact.loaded, exact.truncated], [10, false]);
+});
+
+test("a job bigger than the browser is asked to hold stops at the ceiling and says so with the numbers", async () => {
+  const { loadAllPages, truncationNotice } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/paging.js");
+  const load = await loadAllPages(pagesOf(entitiesUpTo(1234), 100), { maxItems: 500 });
+
+  assert.deepEqual([load.loaded, load.total, load.truncated, load.reason], [500, 1234, true, "limit"]);
+  const notice = truncationNotice(load);
+  assert.equal(notice.title, "Showing 500 of 1,234 items. 734 are not shown.");
+  assert.match(notice.body, /Count sheet and the reports are worked out on the server and include every item/);
+  assert.match(notice.body, /“Verify all” is switched off/);
+});
+
+test("a list that does not add up to the server's total is announced as possibly incomplete", async () => {
+  const { loadAllPages, truncationNotice } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/paging.js");
+  const lying = async () => ({ items: [{ entityId: 1 }, { entityId: 2 }], total: 9, nextAfter: null });
+  const load = await loadAllPages(lying, { maxItems: 100 });
+
+  assert.deepEqual([load.truncated, load.reason], [true, "mismatch"]);
+  assert.match(truncationNotice(load).title, /may be incomplete/);
+  assert.match(truncationNotice(load).body, /counted 9 items but this screen received 2/);
+});
+
+test("a failing page is an error, never a short list, and a cursor that does not move is refused", async () => {
+  const { loadAllPages } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/paging.js");
+  let calls = 0;
+  const failing = async () => { if (++calls === 2) throw new Error("network down"); return { items: [{ entityId: calls }], total: 3, nextAfter: calls }; };
+
+  await assert.rejects(loadAllPages(failing, { maxItems: 100 }), /network down/);
+  const stuck = async () => ({ items: [{ entityId: 1 }], total: 5, nextAfter: 4 });
+  await assert.rejects(loadAllPages(stuck, { maxItems: 100 }), /did not move on/);
+  await assert.rejects(loadAllPages(async () => [], { maxItems: 100 }), /not in the expected form/);
+});

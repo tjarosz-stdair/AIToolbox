@@ -1,3 +1,4 @@
+using AIToolbox.Web.Ductwork;
 using System.Text.Json;
 using AIToolbox.Ductwork.Contracts;
 using AIToolbox.Web.Controllers.Ductwork;
@@ -36,8 +37,8 @@ public class ReviewApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabas
         var posted = await RunAsync(() => _h.WorkerApi(body: new MemoryStream(System.Text.Encoding.UTF8.GetBytes(manifest))).Result(claimed["taskId"].GetInt64(), "w1", null, default));
         Assert.True(posted.Ok);
 
-        var list = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, default));
-        return (job, tab, token, list.Body.EnumerateArray().Select(e => e.GetProperty("publicId").GetGuid()).ToList());
+        var list = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, null, default));
+        return (job, tab, token, list["items"].EnumerateArray().Select(e => e.GetProperty("publicId").GetGuid()).ToList());
     }
 
     private static int Revision(Reply reply) => reply["revision"].GetInt32();
@@ -100,8 +101,8 @@ public class ReviewApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabas
 
         var mixed = await RunAsync(() => api().SetReviewMany(job, new ReviewManyRequest([items[0], foreign[0]], "Rejected", null), default));
         Assert.Equal(404, mixed.Status);
-        var list = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, "Rejected", null, null, null, default));
-        Assert.Equal(0, list.Body.GetArrayLength());
+        var list = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, "Rejected", null, null, null, null, default));
+        Assert.Equal(0, list["items"].GetArrayLength());
     }
 
     [Fact]
@@ -177,5 +178,51 @@ public class ReviewApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabas
         Assert.Equal(404, (await RunAsync(() => _h.ReviewApi(Editor, tab, token).Get(job, foreign[0], default))).Status);
         Assert.Equal(404, (await RunAsync(() => _h.ReviewApi(Editor, tab, token).SetReview(job, foreign[0], new SetReviewRequest("Verified", 1, null), default))).Status);
         Assert.Equal(404, (await RunAsync(() => _h.ReviewApi(Editor, tab, token).Undo(job, foreign[0], default))).Status);
+    }
+
+    [Fact]
+    public async Task The_entity_list_is_paged_with_a_total_and_a_cursor_and_the_page_size_is_capped_by_the_server()
+    {
+        var (job, _, _, _) = await JobWithItemsAsync(25);
+        var small = new ApiHarness(db) { Paging = new DuctworkPaging(MaxPageSize: 10) };
+        var ids = new List<Guid>();
+        long? after = null;
+        var sizes = new List<int>();
+
+        for (var guard = 0; guard < 10; guard++)
+        {
+            var page = await RunAsync(() => small.JobsApi(Viewer).ListEntities(job, null, null, null, null, 500, after, default));   // asks for 500; the cap is 10
+            Assert.Equal((25, 10), (page["total"].GetInt32(), page["pageSize"].GetInt32()));
+            var items = page["items"].EnumerateArray().ToList();
+            sizes.Add(items.Count);
+            ids.AddRange(items.Select(e => e.GetProperty("publicId").GetGuid()));
+            if (page["nextAfter"].ValueKind == JsonValueKind.Null) break;
+            after = page["nextAfter"].GetInt64();
+        }
+
+        Assert.Equal([10, 10, 5], sizes);
+        Assert.Equal(25, ids.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task A_full_last_page_says_there_is_no_more_and_the_total_follows_the_filters()
+    {
+        var (job, _, _, _) = await JobWithItemsAsync(10);
+        var small = new ApiHarness(db) { Paging = new DuctworkPaging(MaxPageSize: 10) };
+
+        var page = await RunAsync(() => small.JobsApi(Viewer).ListEntities(job, null, null, null, null, 10, null, default));
+        var none = await RunAsync(() => small.JobsApi(Viewer).ListEntities(job, null, "Rejected", null, null, 10, null, default));
+
+        Assert.Equal((10, 10), (page["items"].GetArrayLength(), page["total"].GetInt32()));
+        Assert.Equal(JsonValueKind.Null, page["nextAfter"].ValueKind);                            // exactly one full page is still the last page
+        Assert.Equal((0, 0, JsonValueKind.Null), (none["items"].GetArrayLength(), none["total"].GetInt32(), none["nextAfter"].ValueKind));
+    }
+
+    [Fact]
+    public void Configured_paging_limits_are_held_to_sensible_bounds()
+    {
+        Assert.Equal(new DuctworkPaging(100, 1000), new DuctworkOptions { MaxPageSize = 1, ReviewMaxItems = 1 }.ToPaging());
+        Assert.Equal(new DuctworkPaging(20_000, 500_000), new DuctworkOptions { MaxPageSize = int.MaxValue, ReviewMaxItems = int.MaxValue }.ToPaging());
+        Assert.Equal(new DuctworkPaging(5000, 50_000), new DuctworkOptions().ToPaging());
     }
 }

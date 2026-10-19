@@ -5,6 +5,7 @@
 import { createApi, ApiError } from "./api.js";
 import { LockManager } from "./lock.js";
 import { ProgressClient } from "./progress.js";
+import { loadAllPages } from "./paging.js";
 import { h, clear, toast, badge, titleCase, confirmDialog } from "./util.js";
 
 const TABS = [
@@ -75,7 +76,20 @@ export class JobContext {
   }
 
   sheets(force) { return this.cached("sheets", () => this.api.get(`/jobs/${this.jobId}/sheets`), force); }
-  entities(force) { return this.cached("entities", () => this.api.get(`/jobs/${this.jobId}/entities?limit=5000`), force); }
+  /**
+   * Every item of the job, fetched a page at a time. If the job has more than the browser is asked to hold, or the pages do not add up to the server's
+   * total, `this.entityLoad.truncated` is true and the Review screen says so; the list is never quietly short.
+   */
+  entities(force) {
+    return this.cached("entities", async () => {
+      const size = this.boot.pageSize || 1000;
+      const load = await loadAllPages(
+        (after) => this.api.get(`/jobs/${this.jobId}/entities?limit=${size}${after == null ? "" : `&after=${after}`}`),
+        { maxItems: this.boot.reviewMaxItems || 50000 });
+      this.entityLoad = load;
+      return load.items;
+    }, force);
+  }
   buildingTypes(force) { return this.cached("types", () => this.api.get(`/jobs/${this.jobId}/building-types`), force); }
   files(force) { return this.cached("files", () => this.api.get(`/jobs/${this.jobId}/files`), force); }
 

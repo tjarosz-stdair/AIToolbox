@@ -56,7 +56,15 @@ public sealed record EntityFilter
     public ReviewStatus? ReviewStatus { get; init; }
     public Disposition? Disposition { get; init; }
     public long? ProcessingTaskId { get; init; }
-    public int Limit { get; init; } = 100_000;
+
+    /// <summary>
+    /// How many to return, or null for all of them. Everything that adds items up (the count sheet, reports, rules) must read all of them, so no limit is the
+    /// default: a cap there would silently give a wrong total. A screen that shows a page of items sets one, and asks for the next page with <see cref="AfterEntityId"/>.
+    /// </summary>
+    public int? Limit { get; init; }
+
+    /// <summary>Only items after this one, in id order: the cursor for the next page.</summary>
+    public long? AfterEntityId { get; init; }
 }
 
 public sealed class EntityRepository
@@ -82,6 +90,34 @@ public sealed class EntityRepository
         return await ListAsync(connection, null, jobId, filter, cancellationToken);
     }
 
+    /// <summary>How many items match the filter (its limit and cursor are ignored), so a screen can say how many there are in all.</summary>
+    public async Task<int> CountByJobAsync(long jobId, EntityFilter? filter = null, CancellationToken cancellationToken = default)
+    {
+        filter ??= new EntityFilter();
+        await using var connection = await _open(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT COUNT(*) FROM ductwork.Entity
+            WHERE JobId = @j
+              AND (@bt IS NULL OR BuildingTypeId = @bt)
+              AND (@rs IS NULL OR ReviewStatus = @rs)
+              AND (@disp IS NULL OR Disposition = @disp)
+              AND (@task IS NULL OR ProcessingTaskId = @task);
+            """;
+        AddFilter(command, jobId, filter);
+        return (int)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    private static void AddFilter(SqlCommand command, long jobId, EntityFilter filter)
+    {
+        command.Parameters.AddWithValue("@j", jobId);
+        command.Parameters.AddWithValue("@bt", (object?)filter.BuildingTypeId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@rs", (object?)filter.ReviewStatus?.ToString() ?? DBNull.Value);
+        command.Parameters.AddWithValue("@disp", (object?)filter.Disposition?.ToString() ?? DBNull.Value);
+        command.Parameters.AddWithValue("@task", (object?)filter.ProcessingTaskId ?? DBNull.Value);
+    }
+
     internal static async Task<IReadOnlyList<EntityRecord>> ListAsync(SqlConnection c, SqlTransaction? tx, long jobId, EntityFilter filter, CancellationToken ct)
     {
         await using var command = c.CreateCommand();
@@ -94,14 +130,12 @@ public sealed class EntityRepository
               AND (@rs IS NULL OR ReviewStatus = @rs)
               AND (@disp IS NULL OR Disposition = @disp)
               AND (@task IS NULL OR ProcessingTaskId = @task)
+              AND (@after IS NULL OR EntityId > @after)
             ORDER BY EntityId;
             """;
-        command.Parameters.AddWithValue("@limit", Math.Clamp(filter.Limit, 1, 1_000_000));
-        command.Parameters.AddWithValue("@j", jobId);
-        command.Parameters.AddWithValue("@bt", (object?)filter.BuildingTypeId ?? DBNull.Value);
-        command.Parameters.AddWithValue("@rs", (object?)filter.ReviewStatus?.ToString() ?? DBNull.Value);
-        command.Parameters.AddWithValue("@disp", (object?)filter.Disposition?.ToString() ?? DBNull.Value);
-        command.Parameters.AddWithValue("@task", (object?)filter.ProcessingTaskId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@limit", filter.Limit is { } limit ? Math.Max(limit, 1) : int.MaxValue);
+        command.Parameters.AddWithValue("@after", (object?)filter.AfterEntityId ?? DBNull.Value);
+        AddFilter(command, jobId, filter);
 
         var list = new List<EntityRecord>();
         await using var reader = await command.ExecuteReaderAsync(ct);

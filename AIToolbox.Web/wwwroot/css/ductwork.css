@@ -139,3 +139,6 @@
   .dw-card { border: 0; padding: 0; break-inside: avoid; }
   .dw-counttable { font-size: 11px; }
 }
+
+/* A review list that is not complete is announced above everything else, in red, and cannot be missed. */
+.dw-truncation .alert { margin-bottom: .6rem; border-width: 2px; font-size: .95rem; }

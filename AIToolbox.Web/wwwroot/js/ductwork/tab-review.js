@@ -7,6 +7,7 @@ import { SheetViewer } from "./viewer.js";
 import { openPdf } from "./pdfpages.js";
 import * as model from "./model.js";
 import * as geo from "./geometry.js";
+import { truncationNotice } from "./paging.js";
 
 const UNITS = ["EA", "LF", "SF"];
 
@@ -37,9 +38,10 @@ export async function render(container, ctx) {
     stage: h("div", { class: "dw-stage" }),
     panel: h("div", { class: "dw-itempanel" })
   };
+  els.notice = h("div", { class: "dw-truncation" });
   const left = h("div", { class: "dw-left" }, els.filters, els.tree);
   const center = h("div", { class: "dw-center" }, els.top, els.stage);
-  container.append(h("div", { class: "dw-review" }, left, center, els.panel));
+  container.append(els.notice, h("div", { class: "dw-review" }, left, center, els.panel));
 
   st.viewer = new SheetViewer(els.stage, {
     onSelect: (id, { additive } = {}) => selectItem(id, { additive }),
@@ -341,7 +343,16 @@ export async function render(container, ctx) {
 
   // ---- painting
 
+  /** A list that is not complete is announced at the top of the screen, in red, and stays there. It is never a small print footnote. */
+  function paintNotice() {
+    clear(els.notice);
+    const notice = truncationNotice(ctx.entityLoad);
+    if (!notice) return;
+    els.notice.append(h("div", { class: "alert alert-danger", role: "alert", dataset: { truncated: ctx.entityLoad.reason } }, h("strong", {}, notice.title), " ", notice.body));
+  }
+
   function paintAll() {
+    paintNotice();
     paintTop();
     paintFilters();
     paintViewerItems();
@@ -418,8 +429,8 @@ export async function render(container, ctx) {
         h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: !st.selection.size, onclick: () => { st.selection.clear(); paintTree(); paintFilters(); } }, "Clear")),
       h("div", { class: "dw-bulkbar" },
         h("button", {
-          class: "btn btn-outline-success btn-sm", type: "button", disabled: !ctx.canChange || !verifiable.length,
-          title: "Verify every visible proposal at or above this confidence that is not undecided",
+          class: "btn btn-outline-success btn-sm", type: "button", disabled: !ctx.canChange || !verifiable.length || !!ctx.entityLoad?.truncated,
+          title: ctx.entityLoad?.truncated ? "Switched off: this list is not complete, so “all” would leave items out" : "Verify every visible proposal at or above this confidence that is not undecided",
           onclick: async () => { if (await confirmDialog(`Verify ${verifiable.length} proposal(s) at ${pct(st.filter.minConfidence ?? 0.95)} confidence or higher? You can undo them one by one.`, { ok: "Verify all", kind: "success" })) bulk("Verified", verifiable.map((e) => e.publicId)); }
         }, `Verify all ≥ ${pct(st.filter.minConfidence ?? 0.95)} (${verifiable.length})`)));
   }

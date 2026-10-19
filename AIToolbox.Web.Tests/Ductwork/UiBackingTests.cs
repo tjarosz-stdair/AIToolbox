@@ -117,16 +117,16 @@ public class UiBackingTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabas
         var sheets = await RunAsync(() => _h.SheetsApi(Editor, tab, token).Register(job, file, new RegisterSheetsRequest([new SheetBody(1, 612, 792, 0, "M1.1", "One", null, "Plan", null, true)]), default));
         var sheetId = sheets.Body[0].GetProperty("sheetId").GetGuid();
         var viewId = (await RunAsync(() => _h.SheetsApi(Editor, tab, token).CreateView(job, sheetId, new CreateViewRequest("Whole page", null, "Plan", null, null), default)))["viewId"].GetGuid();
-        var items = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, default));
-        var first = items.Body[0];
+        var items = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, null, default));
+        var first = items["items"][0];
         Assert.Equal(JsonValueKind.Null, first.GetProperty("viewId").ValueKind);                   // not placed yet
 
         var placed = await RunAsync(() => _h.ReviewApi(Editor, tab, token).Edit(job, first.GetProperty("publicId").GetGuid(),
             new EditEntityRequest(first.GetProperty("revision").GetInt32(), null, null, null, null, null, null, null, null, null, null, null, false, viewId, false), default));
 
         Assert.Equal((200, viewId, sheetId), (placed.Status, placed["viewId"].GetGuid(), placed["sheetId"].GetGuid()));
-        var again = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, default));
-        Assert.Equal(viewId, again.Body[0].GetProperty("viewId").GetGuid());
+        var again = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, null, default));
+        Assert.Equal(viewId, again["items"][0].GetProperty("viewId").GetGuid());
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public class UiBackingTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabas
         var file = await _h.UploadedFileAsync(other, otherTab, otherToken, 11);
         var sheets = await RunAsync(() => _h.SheetsApi(Editor, otherTab, otherToken).Register(other, file, new RegisterSheetsRequest([new SheetBody(1, 612, 792, 0, "M9.9", null, null, "Plan", null, true)]), default));
         var foreign = (await RunAsync(() => _h.SheetsApi(Editor, otherTab, otherToken).CreateView(other, sheets.Body[0].GetProperty("sheetId").GetGuid(), new CreateViewRequest("Theirs", null, "Plan", null, null), default)))["viewId"].GetGuid();
-        var item = (await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, default))).Body[0];
+        var item = (await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, null, default)))["items"][0];
 
         var place = await RunAsync(() => _h.ReviewApi(Editor, tab, token).Edit(job, item.GetProperty("publicId").GetGuid(),
             new EditEntityRequest(1, null, null, null, null, null, null, null, null, null, null, null, false, foreign, false), default));

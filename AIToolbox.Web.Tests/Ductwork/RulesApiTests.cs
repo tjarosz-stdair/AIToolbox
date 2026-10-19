@@ -37,8 +37,8 @@ public class RulesApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabase
         var posted = await RunAsync(() => _h.WorkerApi(body: new MemoryStream(System.Text.Encoding.UTF8.GetBytes(manifest))).Result(claimed["taskId"].GetInt64(), "w1", null, default));
         Assert.True(posted.Ok);
 
-        var list = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, default));
-        return (job, tab, token, list.Body.EnumerateArray().Select(e => e.GetProperty("publicId").GetGuid()).ToList());
+        var list = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, null, default));
+        return (job, tab, token, list["items"].EnumerateArray().Select(e => e.GetProperty("publicId").GetGuid()).ToList());
     }
 
     private static RuleBody DepthRule(string name = "Two-dimension boot means depth 7", string? scope = null) =>

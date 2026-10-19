@@ -1,4 +1,5 @@
 @model AIToolbox.Web.Controllers.Ductwork.DuctworkPageModel
+@inject AIToolbox.Web.Ductwork.DuctworkPaging Paging
 @* The facts every Ductwork script starts from. Nothing here is secret, and nothing here decides what a person may do: the API does. *@
 <div id="dw-boot" hidden
      data-api="@Url.Content("~/ductwork/api")"
@@ -10,5 +11,7 @@
      data-pdfjs="@Url.Content("~/lib/pdfjs/pdf.min.mjs")"
      data-pdfjs-worker="@Url.Content("~/lib/pdfjs/pdf.worker.min.mjs")"
      data-signalr="@Url.Content("~/lib/signalr/signalr.min.js")"
-     data-progress-hub="@Url.Content("~/hubs/ductwork-progress")"></div>
+     data-progress-hub="@Url.Content("~/hubs/ductwork-progress")"
+     data-review-max-items="@Paging.ReviewMaxItems"
+     data-page-size="@Paging.MaxPageSize"></div>
 <form id="dw-token-form" class="d-none">@Html.AntiForgeryToken()</form>

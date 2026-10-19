@@ -124,6 +124,7 @@ try {
 
   await step("clicking an item on the sheet selects it", async () => {
     // e2 is at x 180..210, y 120..140 on a 612x792 page. Ask the viewer where that is on screen.
+    await s.waitFor("!!document.querySelector('.dw-page')?.style.transform", 10000, "the sheet to be drawn");   // the position is read from the page's transform, which is set once it has rendered
     const spot = await s.eval(`(() => { const vp = document.querySelector('.dw-viewport').getBoundingClientRect(); const page = document.querySelector('.dw-page'); const t = page.style.transform.match(/translate\\(([-\\d.]+)px, ([-\\d.]+)px\\) scale\\(([\\d.]+)\\)/); const bmp = page.width / 612; const k = Number(t[3]) * bmp; return { x: vp.x + Number(t[1]) + 195 * k, y: vp.y + Number(t[2]) + 130 * k }; })()`);
     await s.clickAt(spot.x, spot.y);
     await s.waitFor("document.querySelector('.dw-itempanel')?.innerText.includes('4x12x7')", 8000, "the panel for the item clicked on the sheet");
@@ -251,6 +252,22 @@ try {
     await s.press("Enter");
     await until(async () => (await state()).tags.includes("Priority"), "the tag to reach the server");
     await s.waitFor("document.body.innerText.includes('Priority')", 6000, "the tag");
+  });
+
+  await step("a job with more items than the screen holds says so in red and switches off Verify all", async () => {
+    // The page is told to hold 3 items, in pages of 2, and the job has more.
+    await s.navigate(`${base}/Ductwork/Jobs/1?maxItems=3&pageSize=2`);
+    await s.waitFor("document.querySelector('.dw-tabs') && document.querySelector('.dw-tabpane')", 20000, "the workbench");
+    await tab("review", "Showing 3 of", "are not shown", "is switched off while the list is incomplete");
+    const alert = await s.eval("(() => { const a = document.querySelector('.dw-truncation .alert-danger'); return a ? a.textContent : null; })()");
+    if (!alert) throw new Error("There is no red notice above the review screen.");
+    const disabled = await s.eval("[...document.querySelectorAll('button')].filter((b) => b.textContent.startsWith('Verify all')).every((b) => b.disabled)");
+    if (!disabled) throw new Error("Verify all is still switched on while the list is incomplete.");
+    // And with room for everything there is no notice at all.
+    await s.navigate(`${base}/Ductwork/Jobs/1`);
+    await s.waitFor("document.querySelector('.dw-tabs') && document.querySelector('.dw-tabpane')", 20000, "the workbench");
+    await tab("review", "Views");
+    if (await s.eval("!!document.querySelector('.dw-truncation .alert')")) throw new Error("A complete list was announced as incomplete.");
   });
 
   await step("no request broke the API's rules (tab id, antiforgery token, fencing token on every edit)", async () => {

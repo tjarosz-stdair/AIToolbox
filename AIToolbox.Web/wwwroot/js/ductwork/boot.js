@@ -5,7 +5,8 @@ export function readBoot(doc = document) {
   const d = el?.dataset || {};
   return {
     api: d.api || "/ductwork/api", base: d.base || "/Ductwork", jobId: Number(d.jobId || 0), email: d.email || "", isAdmin: d.admin === "true", isJobManager: d.manager === "true",
-    pdfjs: d.pdfjs, pdfjsWorker: d.pdfjsWorker, signalr: d.signalr, progressHub: d.progressHub
+    pdfjs: d.pdfjs, pdfjsWorker: d.pdfjsWorker, signalr: d.signalr, progressHub: d.progressHub,
+    reviewMaxItems: Number(d.reviewMaxItems || 50000), pageSize: Number(d.pageSize || 1000)
   };
 }
 

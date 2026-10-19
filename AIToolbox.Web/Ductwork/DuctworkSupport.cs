@@ -23,6 +23,9 @@ using Microsoft.Extensions.Options;
 
 namespace AIToolbox.Web.Ductwork;
 
+/// <summary>The paging limits in force, after the configured values are held to sensible bounds.</summary>
+public sealed record DuctworkPaging(int MaxPageSize = 5000, int ReviewMaxItems = 50_000);
+
 public static class DuctworkTool
 {
     /// <summary>The tool's key in the registry and the suffix of its API scope (tool:DuctworkTakeoff).</summary>
@@ -66,6 +69,18 @@ public sealed class DuctworkOptions
 
     /// <summary>The largest result a worker may submit for one task.</summary>
     public long MaxResultBytes { get; set; } = 100L * 1024 * 1024;
+
+    /// <summary>The most items one page of a list may carry. A hard cap on what a single request can ask the server for, whatever the page asks.</summary>
+    public int MaxPageSize { get; set; } = 5000;
+
+    /// <summary>
+    /// The most items the Review screen will hold in the browser. A job with more is loaded up to this many and the screen says, plainly, that it is not
+    /// showing everything. Measured: an item is about 0.7 KB, so 50,000 is about 35 MB on the wire and about 30 MB of memory, and the screen's logic is
+    /// instant at 100,000; this is a comfort limit for the person's browser and network, not a limit of the server.
+    /// </summary>
+    public int ReviewMaxItems { get; set; } = 50_000;
+
+    public DuctworkPaging ToPaging() => new(Math.Clamp(MaxPageSize, 100, 20_000), Math.Clamp(ReviewMaxItems, 1000, 500_000));
 
     /// <summary>
     /// The folder drawing files are stored in. Blank means <c>App_Data/ductwork</c> under the app. Point it at
@@ -246,6 +261,7 @@ public static class DuctworkServiceCollectionExtensions
         });
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<DuctworkOptions>>().Value.ToLockSettings());
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<DuctworkOptions>>().Value.ToTaskSettings());
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<DuctworkOptions>>().Value.ToPaging());
         services.AddSingleton(new ReviewLevelSettings());
         services.AddSingleton<IArtifactStore>(sp =>
         {
