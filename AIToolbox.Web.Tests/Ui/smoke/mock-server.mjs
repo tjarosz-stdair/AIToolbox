@@ -46,7 +46,7 @@ const shell = (page, extra = "", q = new URLSearchParams()) => `<!doctype html><
  data-review-max-items="${q.get("maxItems") || 50000}" data-page-size="${q.get("pageSize") || 1000}"></div>
 <form id="dw-token-form"><input name="__RequestVerificationToken" value="test-token"></form>
 <main class="container-fluid app-shell" style="padding:1rem"><div id="dw-app" data-page="${page}"></div></main>
-<script type="module" src="/js/ductwork/${{ job: "workbench", jobs: "jobs-list", admin: "admin", archives: "archives" }[page]}.js"></script>${extra}</body></html>`;
+<script type="module" src="/js/ductwork/${{ job: "workbench", jobs: "jobs-list", admin: "admin", archives: "archives", status: "status" }[page]}.js"></script>${extra}</body></html>`;
 
 export function createState() {
   const iso = "2026-10-16T12:00:00Z";
@@ -97,6 +97,7 @@ export function startServer(state = createState()) {
       if (p === "/Ductwork") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("jobs")); }
       if (/^\/Ductwork\/Jobs\/\d+$/.test(p)) { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("job", "", url.searchParams)); }
       if (p === "/Ductwork/Archives") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("archives")); }
+      if (p === "/Ductwork/Status") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("status")); }
       if (p === "/Ductwork/Admin") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("admin")); }
       if (/\/files\/[^/]+\/content$/.test(p)) {
         res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": pdf.length, "Accept-Ranges": "bytes" });
@@ -193,6 +194,20 @@ export function startServer(state = createState()) {
       if (route === "/archives") return json(res, 200, oldJobView());
       if (route === "/admin/workers") return json(res, 200, state.workers);
       if (route === "/workers/summary") return json(res, 200, { online: state.workers.filter((w) => w.status === "Online").length, draining: state.workers.filter((w) => w.status === "Draining").length, total: state.workers.length });
+      if (route === "/admin/status/checks") return json(res, 200, { asOfUtc: "2026-10-19T12:00:00Z", overall: "Problem", serverContractVersion: "0.1.0", checks: [
+        { id: "schema", group: "Database", title: "Database schema is current", level: "Ok", detail: "All 15 migrations are applied.", fix: null },
+        { id: "workers.none", group: "Workers", title: "No worker has ever connected", level: "Problem", detail: "Detection runs on a worker.", fix: "Create a worker key on the Ductwork settings page." },
+        { id: "storage.drawings", group: "Storage", title: "Drawings folder is in the default place inside the app", level: "Warning", detail: "D:/app/App_Data/ductwork: 120 GB free.", fix: "Set Ductwork:ArtifactRoot." }] });
+      if (route === "/admin/status/activity") return json(res, 200, { asOfUtc: "2026-10-19T12:00:00Z", jobsByState: [{ state: "Draft", jobs: 2 }], tasksQueued: 1, tasksRunning: 1, jobsWithActiveTasks: 1, oldestQueuedSeconds: 120,
+        activeTasks: [{ taskId: 1, jobId: 1, jobName: "Whiteland Apartments", ownerEmail: "owner@example.com", taskType: "detect-residential-labels", status: "Running", startedBy: "ed@example.com", queuedUtc: "2026-10-19T11:50:00Z", startedUtc: "2026-10-19T11:55:00Z", progressDone: 3, progressTotal: 10, progressMessage: "page 3 of 10", attempt: 1, maxAttempts: 3, worker: "worker-1", cancelRequested: false, sendsToHostedModel: false }],
+        activeTasksTotal: 2,
+        openJobs: [{ jobId: 1, name: "Whiteland Apartments", ownerEmail: "owner@example.com", createdBy: "owner@example.com", state: "Draft", createdUtc: "2026-10-01T12:00:00Z", updatedUtc: "2026-10-19T11:00:00Z", reviewLevel: "Normal", members: 3, items: 412, activeTasks: 1, editingBy: "ed@example.com", lastActivityUtc: "2026-10-19T11:59:00Z" }],
+        openJobsTotal: 2, peopleOnJobs: [{ userEmail: "ed@example.com", jobId: 1, jobName: "Whiteland Apartments", step: "Review", sessionStartedUtc: "2026-10-19T11:30:00Z", lastSeenUtc: "2026-10-19T11:59:40Z" }], archiveOperations: [], openUploads: 0 });
+      if (route === "/admin/status/stats") return json(res, 200, { asOfUtc: "2026-10-19T12:00:00Z", totalJobs: 9, jobsByState: [{ state: "Complete", jobs: 5 }, { state: "Draft", jobs: 4 }], months: [{ month: "2026-09", created: 3, completed: 2 }, { month: "2026-10", created: 6, completed: 3 }],
+        completedJobs: 5, averageDaysToComplete: 4.5, medianDaysToComplete: 3.2, averageActiveHoursPerCompletedJob: 2.5, jobsWithBaseline: 4, baselineManualHours: 40, activeHoursOnThoseJobs: 10,
+        items: { total: 2000, proposed: 100, verified: 1700, rejected: 50, addedByHand: 150, jobsWithItems: 7 },
+        tasks: [{ taskType: "detect-residential-labels", runs: 12, succeeded: 10, failed: 1, cancelled: 1, active: 0, averageSeconds: 95, retries: 2, lastFinishedUtc: "2026-10-19T10:00:00Z" }],
+        owners: [{ ownerEmail: "owner@example.com", jobs: 9, open: 4, completed: 5, closed: 0 }], ownersTotal: 1, reportsIssued: 15, archivedJobs: 1 });
       if (route === "/admin/task-bindings") return json(res, 200, [{ taskBindingId: 1, taskType: "detect-residential-labels", producerId: 1, evalRunId: 1, sendsDrawingContentToHostedModel: false, maxAttempts: 3, activeFromUtc: "2026-10-16T12:00:00Z", retiredUtc: null, createdBy: "admin@example.com" }]);
       if (route === "/admin/task-bindings/producers") return json(res, 200, [{ producerId: 1, kind: "Algorithm", label: "residential-label-counter 0.1.0", supportsVision: false, evalRuns: [{ evalRunId: 1, taskKey: "bind", startedUtc: "2026-10-16T12:00:00Z", finishedUtc: null }] }]);
       if (route === "/admin/vision-policy") return json(res, 200, { policy: { enabled: false, allowedProviderIds: [], approverRule: "EditPermission", noticeText: "Notice", noticeVersion: 1, maxPagesPerApproval: 10, maxImagesPerPage: 6, requireReason: true, approvalLifetimeMinutes: 60, standingTaskTypes: [], standingMaxPagesPerJob: 0, changedBy: "", changedUtc: null }, providers: [{ providerId: 7, name: "Foundry Vision", model: "vision-1", governanceRoute: "Microsoft Foundry", enabled: true, eligible: true, whyNot: null }, { providerId: 8, name: "Plain", model: "text", governanceRoute: null, enabled: true, eligible: false, whyNot: "The provider is not vision-enabled." }] });

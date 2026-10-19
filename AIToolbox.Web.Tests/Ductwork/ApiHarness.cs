@@ -293,6 +293,8 @@ public sealed class ApiHarness(DuctworkDatabase db)
         new(Open, new FileSystemArtifactStore(ArtifactRoot), new AIToolbox.Ductwork.Core.Archive.FileSystemArchiveStore(ArchiveRoot), new AIToolbox.Ductwork.Core.Archive.ArchiveSettings { PurgeBatchRows = 5 });
 
     public ToolPermissionRepository Permissions => new(Open);
+    public AIToolbox.Ductwork.Core.Status.StatusRepository StatusRepo => new(Open);
+    public VisionRepository VisionRepo => new(Open);
 
     public DuctworkArchiveController ArchiveApi(string email, bool admin = false) =>
         With(new DuctworkArchiveController(JobRepo, Archives, Permissions), Person(email, admin), NewTab(), null);

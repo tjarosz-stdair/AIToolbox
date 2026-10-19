@@ -142,3 +142,22 @@
 
 /* A review list that is not complete is announced above everything else, in red, and cannot be missed. */
 .dw-truncation .alert { margin-bottom: .6rem; border-width: 2px; font-size: .95rem; }
+
+/* Status page */
+.dw-checks { display: flex; flex-direction: column; }
+.dw-check { display: flex; gap: .75rem; padding: .5rem .25rem; border-top: 1px solid var(--dw-line); }
+.dw-check:first-child { border-top: 0; }
+.dw-check-badge { flex: 0 0 4.5rem; }
+.dw-check-problem { background: #fdf0f0; }
+.dw-check-warning { background: #fff9e6; }
+.dw-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .6rem; margin: .75rem 0; }
+.dw-tile { border: 1px solid var(--dw-line); border-radius: .4rem; padding: .5rem .7rem; background: #fff; }
+.dw-tile-value { font-size: 1.5rem; font-weight: 600; line-height: 1.2; }
+.dw-tile-label { font-size: .8rem; color: #495057; }
+.dw-tile-note { font-size: .72rem; color: #6c757d; }
+.dw-tile-primary { border-color: #0d6efd; }
+.dw-tile-warning { border-color: #ffc107; background: #fffdf3; }
+.dw-bar { display: flex; flex-direction: column; gap: 2px; }
+.dw-bar span { display: block; height: .4rem; border-radius: 2px; min-width: 0; }
+.dw-bar-created { background: #9ec5fe; }
+.dw-bar-done { background: #198754; }

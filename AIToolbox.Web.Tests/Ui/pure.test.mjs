@@ -581,3 +581,54 @@ test("a failing page is an error, never a short list, and a cursor that does not
   await assert.rejects(loadAllPages(stuck, { maxItems: 100 }), /did not move on/);
   await assert.rejects(loadAllPages(async () => [], { maxItems: 100 }), /not in the expected form/);
 });
+
+// ------------------------------------------------------------------ status page
+
+test("checks are ordered problems first and the summary says how ready the site is", async () => {
+  const { sortChecks, summarize } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/status-model.js");
+  const checks = [{ id: "a", level: "Ok" }, { id: "b", level: "Warning" }, { id: "c", level: "Problem" }, { id: "d", level: "Info" }, { id: "e", level: "Problem" }];
+
+  assert.deepEqual(sortChecks(checks).map((c) => c.id), ["c", "e", "b", "d", "a"]);
+  assert.equal(summarize(checks), "2 problems and 1 thing to check. It is not ready.");
+  assert.equal(summarize([{ level: "Problem" }]), "1 problem. It is not ready.");
+  assert.equal(summarize([{ level: "Warning" }, { level: "Ok" }]), "Ready, with 1 thing to check.");
+  assert.equal(summarize([{ level: "Info" }, { level: "Ok" }]), "Ready. Nothing needs attention.");
+});
+
+test("durations use the largest sensible unit and times are read as UTC", async () => {
+  const { duration, since } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/status-model.js");
+
+  assert.equal(duration(45), "45 s");
+  assert.equal(duration(600), "10 min");
+  assert.equal(duration(12600), "3.5 h");
+  assert.equal(duration(3 * 86400), "3.0 days");
+  assert.equal(duration(null), "");
+  assert.equal(since("2026-10-19T12:00:00", Date.parse("2026-10-19T12:10:00Z")), "10 min");   // no zone on the string means UTC
+  assert.equal(since(null), "");
+});
+
+test("the time comparison says how many jobs it rests on and does not claim a saving it cannot show", async () => {
+  const { timeSaved } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/status-model.js");
+
+  assert.equal(timeSaved({ jobsWithBaseline: 0, baselineManualHours: null, activeHoursOnThoseJobs: null }).headline, "n/a");
+  const some = timeSaved({ jobsWithBaseline: 3, baselineManualHours: 30, activeHoursOnThoseJobs: 12.5 });
+  assert.equal(some.headline, "17.5 h");
+  assert.match(some.detail, /over 3 completed jobs with a baseline/);
+  assert.match(some.detail, /An estimate/);
+  assert.equal(timeSaved({ jobsWithBaseline: 1, baselineManualHours: 2, activeHoursOnThoseJobs: 5 }).headline, "-3.0 h");   // slower than the baseline is shown, not hidden
+  assert.match(timeSaved({ jobsWithBaseline: 1, baselineManualHours: 2, activeHoursOnThoseJobs: 1 }).detail, /over 1 completed job with a baseline/);
+});
+
+test("lists that are a part of their total say so, and rates are over finished runs only", async () => {
+  const { shownOf, successRate, progressPercent, percent } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/status-model.js");
+
+  assert.equal(shownOf(200, 913, "jobs"), "Showing 200 of 913 jobs.");
+  assert.equal(shownOf(5, 5, "jobs"), "");
+  assert.equal(successRate({ succeeded: 3, failed: 1, cancelled: 0 }), 75);
+  assert.equal(successRate({ succeeded: 0, failed: 0, cancelled: 0 }), null);
+  assert.equal(progressPercent(5, 20), 25);
+  assert.equal(progressPercent(5, null), null);
+  assert.equal(progressPercent(30, 20), 100);
+  assert.equal(percent(1, 4), "25%");
+  assert.equal(percent(1, 0), "n/a");
+});

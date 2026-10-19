@@ -24,7 +24,9 @@ Downloaded drawings are checked against the SHA-256 the server holds before any 
 
 | Task type | What it does |
 |---|---|
-| `detect-residential-labels` | Runs the Python sidecar once per in-scope plan sheet and merges the results. Needs `Sidecar:Directory` (the folder holding the `ductwork_sidecar` package) and Python with PyMuPDF. The sidecar's producer must match the binding for the task type, or the worker says so before sending anything. |
+| `detect-residential-labels` | Runs the Python sidecar once per in-scope plan sheet and merges the results. Needs `Sidecar:Directory` (the folder holding the `ductwork_sidecar` package) and Python with PyMuPDF. Reads the sheets itself first when the job has none. The sidecar's producer must match the binding for the task type, or the worker says so before sending anything. |
+| `identify-sheets` | Reads every page's title block with the sidecar (`sheets` command): sheet number, title, discipline, kind, views and a content hash, and records them with the server. Returns no detections. Pages with no text layer are read by OCR when `Sidecar:ReadTextLessTitleBlocks` is on (needs `rapidocr-onnxruntime` and `numpy`). |
+| `read-schedules` | Reads equipment schedules from the page text and counts each scheduled mark on the plan sheets, returning a proposal per mark per plan sheet (and "to be determined" for a mark found on no plan). |
 | `fake-detect` | Invents six detections so the whole path can be exercised without drawing logic. Only when `EnableFakeHandler` is on. Never in production. |
 
 New detector families are new `ITaskHandler` classes registered in `Program.cs`.
@@ -38,6 +40,8 @@ has approved those sheets for this run, and the approval is unexpired, for this 
 vision send is never retried automatically: each one spends the approved budget and discloses content.
 
 ## Setting it up
+
+The full deployment steps, including the Python packages, the service and what the status page should say, are in `TODO_Lists/ductwork-deployment-runbook.md`.
 
 1. In AIToolbox, create an API consumer for the worker with the scopes `ductwork:worker` and `tool:DuctworkTakeoff`.
 2. Put `ServerUrl` (including the site's path prefix) and `ApiKey` in `appsettings.Production.json`, an environment

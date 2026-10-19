@@ -270,6 +270,17 @@ try {
     if (await s.eval("!!document.querySelector('.dw-truncation .alert')")) throw new Error("A complete list was announced as incomplete.");
   });
 
+  await step("the status page shows readiness, what is running now and how past jobs went", async () => {
+    await s.navigate(`${base}/Ductwork/Status`);
+    await s.waitFor("document.body.innerText.includes('Past jobs') && !document.body.innerText.includes('Loading')", 20000, "the status page");
+    await expectText(
+      "Ductwork status", "Is it ready?", "1 problem and 1 thing to check. It is not ready.", "No worker has ever connected", "To fix: Create a worker key", "Drawings folder is in the default place",
+      "Right now", "Tasks running", "Jobs in process", "detect-residential-labels", "ed@example.com", "page 3 of 10", "Showing 1 of 2 tasks.", "Showing 1 of 2 jobs.", "People on jobs now",
+      "Past jobs", "Time against baseline", "30.0 h", "over 4 completed jobs with a baseline", "Jobs by state", "Added by hand", "2026-10", "Kinds of work", "83%", "Owners");
+    const first = await s.eval("document.querySelector('.dw-check')?.textContent || ''");
+    if (!first.includes("No worker has ever connected")) throw new Error("The problem is not at the top of the checks. The first check reads: " + first);
+  });
+
   await step("no request broke the API's rules (tab id, antiforgery token, fencing token on every edit)", async () => {
     const st = await state();
     if (st.violations.length) throw new Error(`The page made requests the real API would refuse:\n${st.violations.join("\n")}`);

@@ -15,7 +15,7 @@ export async function startAdmin(root, boot = readBoot(), api = createApi({ base
     clear(root);
     root.append(
       h("div", { class: "page-heading" }, h("div", {}, h("h1", {}, "Ductwork settings"), h("p", { class: "text-muted mb-0" }, "Connect workers, switch on the kinds of work that have been measured, and control hosted vision.")),
-        h("div", { class: "d-flex gap-2" }, h("a", { class: "btn btn-outline-secondary btn-sm", href: `${boot.base}/Archives` }, "Archives"), h("a", { class: "btn btn-outline-secondary btn-sm", href: boot.base }, "← Jobs"))),
+        h("div", { class: "d-flex gap-2" }, h("a", { class: "btn btn-outline-primary btn-sm", href: `${boot.base}/Status` }, "Status"), h("a", { class: "btn btn-outline-secondary btn-sm", href: `${boot.base}/Archives` }, "Archives"), h("a", { class: "btn btn-outline-secondary btn-sm", href: boot.base }, "← Jobs"))),
       workersCard(api, run, workers, paint, boot),
       bindingsCard(api, run, bindings || [], producers || [], paint),
       visionCard(api, run, vision, paint),

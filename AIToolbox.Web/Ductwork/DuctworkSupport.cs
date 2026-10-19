@@ -13,6 +13,7 @@ using AIToolbox.Ductwork.Core.Progress;
 using AIToolbox.Ductwork.Core.Reports;
 using AIToolbox.Ductwork.Core.Review;
 using AIToolbox.Ductwork.Core.Rules;
+using AIToolbox.Ductwork.Core.Status;
 using AIToolbox.Ductwork.Core.Tasks;
 using AIToolbox.Web.Data;
 using AIToolbox.Web.Security;
@@ -22,6 +23,19 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 
 namespace AIToolbox.Web.Ductwork;
+
+/// <summary>Where the two storage folders are. Blank settings mean a folder inside the app, which is fine for trying it out and wrong for keeping people's drawings.</summary>
+public static class DuctworkPaths
+{
+    public static bool ArtifactRootIsDefault(DuctworkOptions options) => string.IsNullOrWhiteSpace(options.ArtifactRoot);
+    public static bool ArchiveRootIsDefault(DuctworkOptions options) => string.IsNullOrWhiteSpace(options.ArchiveRoot);
+
+    public static string ArtifactRoot(DuctworkOptions options, IHostEnvironment env) =>
+        ArtifactRootIsDefault(options) ? Path.Combine(env.ContentRootPath, "App_Data", "ductwork") : options.ArtifactRoot!;
+
+    public static string ArchiveRoot(DuctworkOptions options, IHostEnvironment env) =>
+        ArchiveRootIsDefault(options) ? Path.Combine(env.ContentRootPath, "App_Data", "ductwork-archive") : options.ArchiveRoot!;
+}
 
 /// <summary>The paging limits in force, after the configured values are held to sensible bounds.</summary>
 public sealed record DuctworkPaging(int MaxPageSize = 5000, int ReviewMaxItems = 50_000);
@@ -263,22 +277,10 @@ public static class DuctworkServiceCollectionExtensions
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<DuctworkOptions>>().Value.ToTaskSettings());
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<DuctworkOptions>>().Value.ToPaging());
         services.AddSingleton(new ReviewLevelSettings());
-        services.AddSingleton<IArtifactStore>(sp =>
-        {
-            var configured = sp.GetRequiredService<IOptions<DuctworkOptions>>().Value.ArtifactRoot;
-            var root = string.IsNullOrWhiteSpace(configured)
-                ? Path.Combine(sp.GetRequiredService<IHostEnvironment>().ContentRootPath, "App_Data", "ductwork")
-                : configured;
-            return new FileSystemArtifactStore(root);
-        });
-        services.AddSingleton<IArchiveStore>(sp =>
-        {
-            var configured = sp.GetRequiredService<IOptions<DuctworkOptions>>().Value.ArchiveRoot;
-            var root = string.IsNullOrWhiteSpace(configured)
-                ? Path.Combine(sp.GetRequiredService<IHostEnvironment>().ContentRootPath, "App_Data", "ductwork-archive")
-                : configured;
-            return new FileSystemArchiveStore(root);
-        });
+        services.AddSingleton<IArtifactStore>(sp => new FileSystemArtifactStore(DuctworkPaths.ArtifactRoot(sp.GetRequiredService<IOptions<DuctworkOptions>>().Value, sp.GetRequiredService<IHostEnvironment>())));
+        services.AddSingleton<IArchiveStore>(sp => new FileSystemArchiveStore(DuctworkPaths.ArchiveRoot(sp.GetRequiredService<IOptions<DuctworkOptions>>().Value, sp.GetRequiredService<IHostEnvironment>())));
+        services.AddSingleton(sp => new StatusRepository(sp.GetRequiredService<Func<CancellationToken, Task<SqlConnection>>>()));
+        services.AddScoped<DuctworkStatusChecks>();
         services.AddSingleton(sp => new UploadService(sp.GetRequiredService<Func<CancellationToken, Task<SqlConnection>>>(),
             sp.GetRequiredService<IArtifactStore>(), sp.GetRequiredService<IOptions<DuctworkOptions>>().Value.ToUploadSettings()));
 

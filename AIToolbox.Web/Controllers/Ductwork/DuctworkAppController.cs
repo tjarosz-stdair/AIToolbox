@@ -37,6 +37,11 @@ public sealed class DuctworkAppController(JobRepository jobs, ToolPermissionRepo
         return User.IsInRole("Admin") || manager ? View(new DuctworkPageModel(0, email, User.IsInRole("Admin"), manager)) : NotFound();
     }
 
+    /// <summary>Is the instance ready, what is running now, and how past jobs went. Administrators only.</summary>
+    [Authorize(Policy = "AdminOnly")]
+    [HttpGet("Status")]
+    public IActionResult Status() => View(new DuctworkPageModel(0, User.GetEmailAddress() ?? "", true));
+
     [Authorize(Policy = "AdminOnly")]
     [HttpGet("Admin")]
     public IActionResult Admin() => View(new DuctworkPageModel(0, User.GetEmailAddress() ?? "", true));
