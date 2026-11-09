@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The real settings (server address and key). Never committed: appsettings.*.json is ignored by git. Copied when it exists so a publish carries it. -->
+    <None Update="appsettings.Production.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('appsettings.Production.json')" />
     <InternalsVisibleTo Include="AIToolbox.Ductwork.Worker.Tests" />
   </ItemGroup>
 

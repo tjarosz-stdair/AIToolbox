@@ -1,6 +1,7 @@
 using AIToolbox.Ductwork.Contracts;
 using AIToolbox.Ductwork.Core.Activity;
 using AIToolbox.Ductwork.Core.Data;
+using AIToolbox.Ductwork.Core.Drawings;
 using AIToolbox.Ductwork.Core.Jobs;
 using AIToolbox.Ductwork.Core.Status;
 using AIToolbox.Ductwork.Core.Tasks;
@@ -174,5 +175,30 @@ public class StatusRepositoryTests(SqlFixture db) : IClassFixture<SqlFixture>
         await db.ExecAsync("UPDATE ductwork.ProcessingTask SET CreatedUtc = DATEADD(MINUTE, -30, SYSUTCDATETIME()) WHERE ProcessingTaskId = @t;", ("@t", task.ProcessingTaskId));
 
         Assert.True((await Status().GetFactsAsync()).QueuedOverFiveMinutes > facts.QueuedOverFiveMinutes);
+    }
+
+    [Fact]
+    public async Task Stalled_uploads_are_counted_apart_from_open_ones()
+    {
+        var before = await Status().GetActivityAsync();
+        var (job, token) = await NewJobAsync();
+        var root = Path.Combine(Path.GetTempPath(), "ductwork-status-up-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var uploads = new UploadService(ct => db.OpenAsync(), new FileSystemArtifactStore(root), new UploadSettings { ChunkBytes = 1000 });
+            await uploads.BeginAsync(job.JobId, new BeginUpload("moving.pdf", 3000, null), token, Ctx(Editor));
+            var dead = await uploads.BeginAsync(job.JobId, new BeginUpload("dead.pdf", 3000, null), token, Ctx(Editor));
+            await db.ExecAsync("UPDATE ductwork.UploadSession SET LastActivityUtc = DATEADD(MINUTE, -30, SYSUTCDATETIME()) WHERE PublicId = @p;", ("@p", dead.PublicId));
+
+            var after = await Status().GetActivityAsync();
+
+            Assert.Equal(before.OpenUploads + 2, after.OpenUploads);
+            Assert.Equal(before.StalledUploads + 1, after.StalledUploads);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+        }
     }
 }

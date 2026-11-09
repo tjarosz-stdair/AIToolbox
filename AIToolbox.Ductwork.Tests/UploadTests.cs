@@ -377,6 +377,112 @@ public sealed class UploadTests(SqlFixture db) : IClassFixture<SqlFixture>, IDis
         Assert.Equal(1, await CountEventsAsync(s.Job.JobId, "upload.expired"));
         Assert.Equal(0, await service.ExpireStaleAsync(AuditContext.ForSystem("sweep")));
     }
+
+    // ---- stuck uploads: seeing them, clearing them, carrying them on
+
+    private Task AgeAsync(Guid uploadId, int minutes) =>
+        db.ExecAsync("UPDATE ductwork.UploadSession SET LastActivityUtc = DATEADD(MINUTE, @m, SYSUTCDATETIME()) WHERE PublicId = @p;", ("@m", -minutes), ("@p", uploadId));
+
+    [Fact]
+    public async Task Open_uploads_are_listed_with_who_started_them_and_only_the_ones_that_stopped_moving_are_stalled()
+    {
+        var setup = await JobAsync();
+        var (job, token) = (setup.Job, setup.Token);
+        var uploads = Uploads();
+        var moving = await uploads.BeginAsync(job.JobId, new BeginUpload("moving.pdf", 3000, null), token, Ctx(Editor));
+        var dead = await uploads.BeginAsync(job.JobId, new BeginUpload("dead.pdf", 3000, null), token, Ctx(Editor));
+        await AgeAsync(dead.PublicId, 30);
+
+        var open = await uploads.ListOpenAsync(job.JobId);
+
+        Assert.Equal(["moving.pdf", "dead.pdf"], open.Select(u => u.OriginalName));            // oldest first
+        Assert.All(open, u => Assert.Equal(Editor, u.StartedBy));
+        Assert.False(open.Single(u => u.PublicId == moving.PublicId).IsStalled);
+        var stalled = open.Single(u => u.PublicId == dead.PublicId);
+        Assert.True(stalled.IsStalled);
+        Assert.True(stalled.IdleSeconds >= 29 * 60);
+        await uploads.AbortAsync(dead.PublicId, Ctx(Editor));
+        Assert.DoesNotContain(await uploads.ListOpenAsync(job.JobId), u => u.PublicId == dead.PublicId);   // a cancelled one is no longer listed
+    }
+
+    [Fact]
+    public async Task A_job_at_its_limit_clears_the_uploads_that_stopped_moving_and_keeps_the_ones_that_are_still_going()
+    {
+        var setup = await JobAsync();
+        var uploads = Uploads(new UploadSettings { ChunkBytes = 1000, MaxOpenPerJob = 3 });
+        var dead1 = await uploads.BeginAsync(setup.Job.JobId, new BeginUpload("dead1.pdf", 3000, null), setup.Token, Ctx(Editor));
+        var dead2 = await uploads.BeginAsync(setup.Job.JobId, new BeginUpload("dead2.pdf", 3000, null), setup.Token, Ctx(Editor));
+        var live = await uploads.BeginAsync(setup.Job.JobId, new BeginUpload("live.pdf", 3000, null), setup.Token, Ctx(Editor));
+        await AgeAsync(dead1.PublicId, 15);
+        await AgeAsync(dead2.PublicId, 15);
+
+        var fresh = await uploads.BeginAsync(setup.Job.JobId, new BeginUpload("fresh.pdf", 3000, null), setup.Token, Ctx(Editor));       // would have been refused before
+
+        Assert.Equal(UploadStatus.Open, (await uploads.GetAsync(fresh.PublicId))!.Status);
+        Assert.Equal(UploadStatus.Open, (await uploads.GetAsync(live.PublicId))!.Status);
+        Assert.Equal([UploadStatus.Expired, UploadStatus.Expired], [(await uploads.GetAsync(dead1.PublicId))!.Status, (await uploads.GetAsync(dead2.PublicId))!.Status]);
+        Assert.Equal(2, await CountEventsAsync(setup.Job.JobId, "upload.cleared"));              // what was cleared is on the record
+
+        // Everything left is moving, so the limit stands, and the message says what to do about it.
+        var extra = await uploads.BeginAsync(setup.Job.JobId, new BeginUpload("another.pdf", 3000, null), setup.Token, Ctx(Editor));
+        var refused = await Assert.ThrowsAsync<JobRuleViolationException>(() => uploads.BeginAsync(setup.Job.JobId, new BeginUpload("one-too-many.pdf", 3000, null), setup.Token, Ctx(Editor)));
+        Assert.Contains("3 uploads in progress", refused.Message);
+        Assert.Contains("Drawings tab", refused.Message);
+        Assert.Contains("10 minutes", refused.Message);
+        Assert.Equal(UploadStatus.Open, (await uploads.GetAsync(extra.PublicId))!.Status);
+    }
+
+    [Fact]
+    public async Task The_person_who_started_an_upload_can_carry_it_on_from_another_page_and_it_still_has_to_pass_the_whole_file_check()
+    {
+        var setup = await JobAsync();
+        var uploads = Uploads();
+        var data = Pdf(3000);
+        var first = Ctx(Editor);
+        var started = await uploads.BeginAsync(setup.Job.JobId, new BeginUpload("resume.pdf", data.Length, Hex(data)), setup.Token, first);
+        await SendAsync(uploads, started.PublicId, data, 1000, first, from: 0, to: 2000);
+
+        // The first page goes away (its lock is let go) and a reloaded one is a different session, which cannot touch the upload until it takes it over.
+        var locks = new EditLockService(db.ConnectionString);
+        await locks.ReleaseAsync(setup.Token, first);
+        var second = Ctx(Editor, "tab-two");
+        var token2 = (await locks.AcquireAsync(setup.Job.JobId, second)).Token!;
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => uploads.AppendAsync(started.PublicId, 2000, new MemoryStream(data, 2000, 1000), null, second));
+        var resumed = await uploads.ResumeAsync(started.PublicId, second);
+        Assert.Equal((2000L, false), (resumed.ReceivedBytes, resumed.IsStalled));
+        await SendAsync(uploads, started.PublicId, data, 1000, second, from: 2000);
+        var file = await uploads.CompleteAsync(started.PublicId, token2, second);
+
+        Assert.Equal(Hex(data), file.Sha256);
+        Assert.Equal(1, await CountEventsAsync(setup.Job.JobId, "upload.resumed"));
+
+        // A different file under the same name is caught at the end, not trusted because the name and size match.
+        var other = Pdf(3000, seed: 9);
+        var again = await uploads.BeginAsync(setup.Job.JobId, new BeginUpload("resume.pdf", other.Length, Hex(data)), token2, second);
+        await SendAsync(uploads, again.PublicId, other, 1000, second, from: 0, to: 1000);
+        await locks.ReleaseAsync(token2, second);
+        var third = Ctx(Editor, "tab-three");
+        var token3 = (await locks.AcquireAsync(setup.Job.JobId, third)).Token!;
+        await uploads.ResumeAsync(again.PublicId, third);
+        await SendAsync(uploads, again.PublicId, other, 1000, third, from: 1000);
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => uploads.CompleteAsync(again.PublicId, token3, third));
+    }
+
+    [Fact]
+    public async Task Only_the_person_who_started_an_upload_can_take_it_over_and_only_while_it_is_open()
+    {
+        var setup = await JobAsync();
+        var uploads = Uploads();
+        var started = await uploads.BeginAsync(setup.Job.JobId, new BeginUpload("mine.pdf", 3000, null), setup.Token, Ctx(Editor));
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => uploads.ResumeAsync(started.PublicId, Ctx(Owner)));            // someone else's looks like it is not there
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => uploads.ResumeAsync(started.PublicId, AuditContext.ForWorker("w")));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => uploads.ResumeAsync(Guid.NewGuid(), Ctx(Editor)));
+
+        await uploads.AbortAsync(started.PublicId, Ctx(Editor));
+        var done = await Assert.ThrowsAsync<JobRuleViolationException>(() => uploads.ResumeAsync(started.PublicId, Ctx(Editor, "another-tab")));
+        Assert.Contains("aborted", done.Message);
+    }
 }
 
 public sealed class ArtifactStoreTests : IDisposable

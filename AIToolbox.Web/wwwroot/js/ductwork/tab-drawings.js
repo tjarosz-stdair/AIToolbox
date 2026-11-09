@@ -1,8 +1,9 @@
 // Drawings: upload PDFs, record the pages found in each file as sheets, and say what each sheet is.
 
-import { h, clear, fmtBytes, fmtDate, toast, select, badge, titleCase } from "./util.js";
+import { h, clear, fmtBytes, fmtDate, toast, select, badge, titleCase, confirmDialog } from "./util.js";
 import { Upload, UploadCancelled } from "./uploader.js";
 import { openPdf, readPages } from "./pdfpages.js";
+import { describeUpload, visibleUploads, resumeProblem, namesDiffer } from "./upload-list.js";
 
 const KINDS = ["Plan", "Schedule", "Legend", "Notes", "Detail", "Riser", "Other"];
 
@@ -10,6 +11,8 @@ export async function render(container, ctx) {
   const uploads = h("div", { class: "dw-uploads" });
   const lists = h("div", {});
   const disposers = [];
+  // The uploads this page is sending, or has a row for (a failed one waits there for Retry or Discard). The list of open uploads on the server leaves these out.
+  const live = { owned: new Set(), changed: () => {} };
 
   const refresh = async () => {
     const [files, sheets] = await Promise.all([ctx.files(true), ctx.sheets(true)]);
@@ -17,12 +20,17 @@ export async function render(container, ctx) {
     lists.append(filesTable(ctx, files, sheets, refresh), sheetsTable(ctx, files, sheets, refresh));
   };
 
-  container.append(dropZone(ctx, uploads, refresh), uploads, lists);
-  await refresh();
+  const open = openUploadsCard(ctx, live, uploads, refresh);
+  live.changed = open.paint;
+  container.append(dropZone(ctx, uploads, refresh, live), uploads, open.el, lists);
+  await Promise.all([refresh(), open.paint()]);
+  // Uploads left open by a closed page or a failed request are found here whether or not this page started them.
+  const timer = setInterval(() => { if (!document.hidden && container.isConnected) open.paint(); }, 5000);
+  disposers.push(() => clearInterval(timer));
   return { dispose() { disposers.forEach((d) => d()); }, refresh };
 }
 
-function dropZone(ctx, uploads, refresh) {
+function dropZone(ctx, uploads, refresh, live) {
   const input = h("input", { type: "file", accept: "application/pdf,.pdf", multiple: true, class: "d-none" });
   const zone = h("div", { class: "dw-drop", tabindex: 0, role: "button", "aria-label": "Choose PDF drawings to upload" },
     h("strong", {}, "Drop PDF drawings here, or click to choose"),
@@ -33,46 +41,144 @@ function dropZone(ctx, uploads, refresh) {
   zone.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } });
   zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("dw-drop-over"); });
   zone.addEventListener("dragleave", () => zone.classList.remove("dw-drop-over"));
-  const take = (files) => { for (const f of files) startUpload(ctx, f, uploads, refresh); };
+  const take = (files) => { for (const f of files) startUpload(ctx, f, uploads, refresh, live); };
   zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("dw-drop-over"); take([...e.dataTransfer.files]); });
   input.addEventListener("change", () => { take([...input.files]); input.value = ""; });
   return zone;
 }
 
-async function startUpload(ctx, file, host, refresh) {
+/**
+ * Sends one file. When it fails, the row says why and offers Retry (which carries on the same upload from where the server has it, or starts it if it never
+ * started) and Discard (which cancels it on the server so it stops holding one of the job's upload slots). A failed upload is never just left on screen.
+ */
+async function startUpload(ctx, file, host, refresh, live, resumeUploadId = null) {
   if (!/\.pdf$/i.test(file.name)) { toast(`${file.name} is not a PDF.`, "error"); return; }
   if (!(await ctx.ensureLock())) return;
 
   const bar = h("div", { class: "progress-bar", role: "progressbar", style: { width: "0%" } });
-  const status = h("span", { class: "text-muted small" }, "Starting…");
-  const cancel = h("button", { class: "btn btn-outline-secondary btn-sm", type: "button" }, "Cancel");
+  const status = h("span", { class: "text-muted small dw-uploadstatus" }, "Starting…");
+  const actions = h("div", { class: "d-flex gap-1" });
   const row = h("div", { class: "dw-uploadrow" }, h("div", { class: "dw-uploadname" }, h("strong", {}, file.name), h("span", { class: "text-muted small" }, fmtBytes(file.size))),
-    h("div", { class: "progress flex-grow-1" }, bar), status, cancel);
+    h("div", { class: "progress flex-grow-1" }, bar), status, actions);
   host.append(row);
 
   const upload = new Upload({
-    api: ctx.api, jobId: ctx.jobId, file,
+    api: ctx.api, jobId: ctx.jobId, file, resumeUploadId,
     onProgress: ({ sent, total, state }) => {
+      if (upload.uploadId && !live.owned.has(upload.uploadId)) { live.owned.add(upload.uploadId); live.changed(); }
       bar.style.width = `${total ? Math.round((sent / total) * 100) : 0}%`;
       status.textContent = { starting: "Starting…", checking: "Checking the file…", sending: `${fmtBytes(sent)} of ${fmtBytes(total)}`, retrying: "Connection problem, retrying…", finishing: "Verifying…", done: "Stored" }[state] || state;
     }
   });
-  cancel.addEventListener("click", () => upload.cancel());
+  if (resumeUploadId) live.owned.add(resumeUploadId);
 
-  try {
-    const stored = await upload.run();
-    cancel.remove();
-    status.textContent = stored.duplicateOf ? "Stored (identical to a file already on this job)" : "Stored. Recording pages…";
-    if (!stored.duplicateOf) await recordPages(ctx, stored, status);
-    ctx.invalidate("files", "sheets");
-    await refresh();
-    setTimeout(() => row.remove(), 4000);
-  } catch (e) {
-    cancel.remove();
-    bar.classList.add("bg-danger");
-    status.textContent = e instanceof UploadCancelled ? "Cancelled" : e.message;
-    if (!(e instanceof UploadCancelled)) ctx.report(e);
+  const cancel = h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", onclick: () => upload.cancel() }, "Cancel");
+  const release = () => { if (upload.uploadId) live.owned.delete(upload.uploadId); live.changed(); };
+
+  const attempt = async () => {
+    bar.classList.remove("bg-danger");
+    status.classList.remove("text-danger");
+    clear(actions);
+    actions.append(cancel);
+    try {
+      const stored = await upload.run();
+      release();
+      clear(actions);
+      status.textContent = stored.duplicateOf ? "Stored (identical to a file already on this job)" : "Stored. Recording pages…";
+      if (!stored.duplicateOf) await recordPages(ctx, stored, status);
+      ctx.invalidate("files", "sheets");
+      await refresh();
+      setTimeout(() => row.remove(), 4000);
+    } catch (e) {
+      clear(actions);
+      if (e instanceof UploadCancelled) {
+        release();
+        bar.classList.add("bg-danger");
+        status.textContent = "Cancelled";
+        setTimeout(() => row.remove(), 3000);
+        return;
+      }
+
+      bar.classList.add("bg-danger");
+      status.classList.add("text-danger");
+      status.textContent = e.message || "The upload failed.";
+      actions.append(
+        h("button", { class: "btn btn-outline-primary btn-sm", type: "button", onclick: attempt }, "Retry"),
+        h("button", {
+          class: "btn btn-outline-secondary btn-sm", type: "button", title: "Cancel it on the server so it stops holding one of this job's upload slots",
+          onclick: () => { upload.cancel(); release(); row.remove(); }
+        }, "Discard"));
+      ctx.report(e);
+      live.changed();
+    }
+  };
+
+  await attempt();
+}
+
+/**
+ * The uploads that are open on the server and not being sent from this page: ones left by a page that was closed or reloaded, or by a request that failed, and
+ * other people's. Each can be cancelled; the person who started one can carry it on by choosing the same file again. Nothing here depends on the page that
+ * started the upload still being alive.
+ */
+function openUploadsCard(ctx, live, uploadsHost, refresh) {
+  const el = h("div", {});
+
+  const cancelOne = async (u) => {
+    if (!(await confirmDialog(`Cancel the upload of "${u.fileName}"? What has arrived so far is thrown away.`, { ok: "Cancel upload", kind: "danger" }))) return;
+    try { await ctx.api.del(`/jobs/${ctx.jobId}/uploads/${u.uploadId}`); toast("Cancelled.", "success", 2500); } catch (e) { toast(e.message || "That could not be cancelled.", "error"); }
+    await paint();
+  };
+
+  const clearStalled = async (stalled) => {
+    if (!(await confirmDialog(`Cancel ${stalled.length} stalled upload${stalled.length === 1 ? "" : "s"}? Nothing has arrived for any of them for a while, and what each sent is thrown away.`, { ok: "Clear them", kind: "danger" }))) return;
+    const results = await Promise.allSettled(stalled.map((u) => ctx.api.del(`/jobs/${ctx.jobId}/uploads/${u.uploadId}`)));
+    const failed = results.filter((r) => r.status === "rejected");
+    if (failed.length) toast(`${results.length - failed.length} cleared, ${failed.length} could not be: ${failed[0].reason?.message || "not allowed"}`, "error", 8000);
+    else toast(`Cleared ${results.length}.`, "success", 2500);
+    await paint();
+  };
+
+  const resume = (u) => {
+    const input = h("input", { type: "file", accept: "application/pdf,.pdf", class: "d-none" });
+    input.addEventListener("change", async () => {
+      const file = input.files[0];
+      if (!file) return;
+      const problem = resumeProblem(u, file);
+      if (problem) { toast(problem, "error", 9000); return; }
+      if (namesDiffer(u, file) && !(await confirmDialog(`This file is called "${file.name}", but the upload was of "${u.fileName}". Carry on with it anyway? It is checked against the original when it finishes.`, { ok: "Carry on" }))) return;
+      await startUpload(ctx, file, uploadsHost, refresh, live, u.uploadId);
+    });
+    input.click();
+  };
+
+  const row = (u) => {
+    const d = describeUpload(u, ctx.me, live.owned);
+    return h("tr", {},
+      h("td", {}, h("strong", {}, u.fileName), h("div", { class: "small text-muted" }, fmtBytes(u.totalBytes))),
+      h("td", { style: "min-width:9rem" }, h("div", { class: "progress", style: "height:.5rem" }, h("div", { class: "progress-bar", style: `width:${d.percent}%` })), h("div", { class: "small text-muted" }, `${d.percent}% sent`)),
+      h("td", { class: "small" }, `started by ${d.who}, ${fmtDate(u.startedUtc)}`),
+      h("td", {}, d.stalled ? badge("stalled", "warning") : badge("in progress", "secondary"), h("div", { class: "small text-muted" }, d.note)),
+      h("td", { class: "text-end" }, h("div", { class: "d-flex gap-1 justify-content-end" },
+        d.canResume ? h("button", { class: "btn btn-outline-primary btn-sm", type: "button", onclick: () => resume(u), title: "Choose the same file again and carry on from where it stopped" }, "Resume") : null,
+        h("button", { class: "btn btn-outline-danger btn-sm", type: "button", onclick: () => cancelOne(u) }, "Cancel"))));
+  };
+
+  async function paint() {
+    let list;
+    try { list = await ctx.api.get(`/jobs/${ctx.jobId}/uploads`); } catch { return; }
+    const rows = visibleUploads(list, live.owned);
+    clear(el);
+    if (!rows.length) return;
+    const stalled = rows.filter((u) => describeUpload(u, ctx.me, live.owned).stalled);
+    el.append(h("div", { class: "dw-card", dataset: { openUploads: "" } },
+      h("div", { class: "d-flex justify-content-between align-items-center flex-wrap gap-2" }, h("h2", { class: "mb-0" }, `Uploads in progress (${rows.length})`),
+        stalled.length ? h("button", { class: "btn btn-outline-danger btn-sm", type: "button", onclick: () => clearStalled(stalled) }, `Clear ${stalled.length} stalled`) : null),
+      h("p", { class: "text-muted small" }, "These are still open on the server and count toward this job's limit on uploads at once. One that has not moved for a while is stalled: the page that was sending it closed or failed. Stalled uploads are also cleared automatically when the job needs the room."),
+      h("table", { class: "table table-sm align-middle mb-0" }, h("thead", {}, h("tr", {}, ["File", "Sent", "Started", "State", ""].map((t) => h("th", {}, t)))), h("tbody", {}, rows.map(row)))));
   }
+
+  return { el, paint };
 }
 
 /** Opens the stored file in the browser, reads its pages, and tells the server what it found. */

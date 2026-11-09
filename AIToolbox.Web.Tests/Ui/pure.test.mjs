@@ -299,14 +299,22 @@ function fileOf(text, name = "plan.pdf") {
   return Object.assign(blob, { name });
 }
 
-function uploadApi({ chunk = 4, failures = [] } = {}) {
+function uploadApi({ chunk = 4, failures = [], received: already = 0, totalBytes = null, beginFailures = [] } = {}) {
   const log = { puts: [], posts: [], gets: 0, dels: 0 };
-  let received = 0;
+  let received = already;
+  let total = totalBytes;
   const api = {
     log,
     async post(path, body) {
       log.posts.push([path, body]);
-      if (path.endsWith("/uploads")) return { uploadId: "u1", chunkBytes: chunk, receivedBytes: 0 };
+      if (path.endsWith("/uploads")) {
+        const failure = beginFailures.shift();
+        if (failure) throw failure;
+        total = body.totalBytes;
+        return { uploadId: "u1", chunkBytes: chunk, receivedBytes: 0 };
+      }
+      // Taking an open upload over: the server says where it is up to and how big the file was.
+      if (path.endsWith("/resume")) return { uploadId: path.split("/")[4], chunkBytes: chunk, receivedBytes: received, totalBytes: total };
       return { fileId: "f1", fileName: "plan.pdf" };
     },
     async get() { log.gets++; return { receivedBytes: received }; },
@@ -631,4 +639,76 @@ test("lists that are a part of their total say so, and rates are over finished r
   assert.equal(progressPercent(30, 20), 100);
   assert.equal(percent(1, 4), "25%");
   assert.equal(percent(1, 0), "n/a");
+});
+
+// ------------------------------------------------------------------ stuck uploads: carrying on and retrying
+
+test("an open upload is carried on from where the server has it, without starting the file over", async () => {
+  const api = uploadApi({ chunk: 4, received: 4, totalBytes: 10 });
+  const states = [];
+
+  const stored = await new Upload({ api, jobId: 3, file: fileOf("0123456789"), resumeUploadId: "u9", onProgress: (p) => states.push(p.state) }).run();
+
+  assert.deepEqual(api.log.posts.map((p) => p[0]), ["/jobs/3/uploads/u9/resume", "/jobs/3/uploads/u9/complete"]);   // no new upload was begun
+  assert.deepEqual(api.log.puts.map((p) => [p.offset, p.size]), [[4, 4], [8, 2]]);                                   // only what was missing
+  assert.equal(stored.fileId, "f1");
+  assert.ok(!states.includes("checking"));                                                                           // and the file was not hashed again
+});
+
+test("a file that is not the one the upload was for is refused before anything is sent", async () => {
+  const api = uploadApi({ chunk: 4, received: 4, totalBytes: 99 });
+
+  await assert.rejects(new Upload({ api, jobId: 3, file: fileOf("0123456789"), resumeUploadId: "u9" }).run(), (e) => e.code === "wrong-file" && /not the same file/.test(e.message));
+  assert.equal(api.log.puts.length, 0);
+});
+
+test("running a failed upload again carries on the same upload instead of starting another", async () => {
+  const refusal = Object.assign(new Error("The server refused that."), { status: 422, code: "rule" });
+  const api = uploadApi({ chunk: 4, failures: [{ landed: undefined, error: refusal }] });
+  const upload = new Upload({ api, jobId: 3, file: fileOf("0123456789"), retryDelaysMs: [] });
+
+  await assert.rejects(upload.run(), /refused/);
+  assert.equal(upload.uploadId, "u1");                                                  // it started, so it can be carried on
+  const stored = await upload.run();
+
+  const paths = api.log.posts.map((p) => p[0]);
+  assert.equal(paths.filter((p) => p === "/jobs/3/uploads").length, 1);                 // begun once
+  assert.ok(paths.includes("/jobs/3/uploads/u1/resume"));
+  assert.equal(stored.fileId, "f1");
+});
+
+test("an upload the server refused to start is begun afresh when it is retried, for example once room has been made", async () => {
+  const full = Object.assign(new Error("This job already has 5 uploads in progress."), { status: 422, code: "rule" });
+  const api = uploadApi({ chunk: 4, beginFailures: [full] });
+  const upload = new Upload({ api, jobId: 3, file: fileOf("0123456789") });
+
+  await assert.rejects(upload.run(), /5 uploads in progress/);
+  assert.equal(upload.uploadId, null);
+  await upload.run();
+
+  assert.equal(api.log.posts.filter((p) => p[0] === "/jobs/3/uploads").length, 2);
+  assert.equal(api.log.posts.filter((p) => p[0].endsWith("/resume")).length, 0);
+});
+
+test("open uploads read as stalled, moving or someone else's, and the page's own are left to its own rows", async () => {
+  const { describeUpload, visibleUploads, resumeProblem, namesDiffer } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/upload-list.js");
+  const base = { uploadId: "a", fileName: "Plan.pdf", totalBytes: 1000, receivedBytes: 250, startedBy: "Me@Example.com", idleSeconds: 30, isStalled: false };
+
+  assert.deepEqual([describeUpload(base, "me@example.com").state, describeUpload(base, "me@example.com").percent, describeUpload(base, "me@example.com").note], ["active", 25, "moving now"]);
+  const stalled = describeUpload({ ...base, idleSeconds: 1500, isStalled: true }, "me@example.com");
+  assert.deepEqual([stalled.state, stalled.stalled, stalled.canResume], ["stalled", true, true]);
+  assert.match(stalled.note, /nothing has arrived for 25 min, 25% was sent/);
+  assert.match(describeUpload({ ...base, receivedBytes: 0, idleSeconds: 1500, isStalled: true }, "me@example.com").note, /no data was sent/);
+  const theirs = describeUpload({ ...base, startedBy: "other@example.com" }, "me@example.com");
+  assert.deepEqual([theirs.mine, theirs.canResume, theirs.who], [false, false, "other@example.com"]);       // only the starter can carry it on
+
+  const mine = new Set(["a"]);
+  assert.equal(describeUpload(base, "me@example.com", mine).state, "running");
+  assert.deepEqual(visibleUploads([base, { ...base, uploadId: "b" }], mine).map((u) => u.uploadId), ["b"]);
+  assert.equal(visibleUploads(null).length, 0);
+
+  assert.match(resumeProblem(base, { size: 999 }), /999 bytes.*1,000 bytes/);
+  assert.equal(resumeProblem(base, { size: 1000 }), null);
+  assert.equal(namesDiffer(base, { name: "plan.PDF" }), false);
+  assert.equal(namesDiffer(base, { name: "other.pdf" }), true);
 });

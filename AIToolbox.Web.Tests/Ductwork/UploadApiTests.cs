@@ -169,4 +169,66 @@ public class UploadApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabas
 
         Assert.Equal((422, "rule"), (reply.Status, reply.Code));
     }
+
+    // ---- uploads left open: seeing them, resuming them, cancelling them
+
+    [Fact]
+    public async Task The_open_uploads_of_a_job_are_listed_for_its_members_with_who_started_them_and_a_stalled_one_says_so()
+    {
+        var data = Pdf(2300);
+        var (job, tab, _, upload) = await StartedAsync(data, "stuck.pdf");
+
+        var fresh = await RunAsync(() => _h.UploadsApi(Viewer, NewTab()).ListOpen(job, default));
+        var row = Assert.Single(fresh.Body.EnumerateArray());
+        Assert.Equal(("stuck.pdf", Editor, false, 2300L), (row.GetProperty("fileName").GetString(), row.GetProperty("startedBy").GetString(), row.GetProperty("isStalled").GetBoolean(), row.GetProperty("totalBytes").GetInt64()));
+
+        await db.ExecAsync("UPDATE ductwork.UploadSession SET LastActivityUtc = DATEADD(MINUTE, -30, SYSUTCDATETIME()) WHERE PublicId = @p;", ("@p", (object?)upload));
+        var stalled = Assert.Single((await RunAsync(() => _h.UploadsApi(Viewer, NewTab()).ListOpen(job, default))).Body.EnumerateArray());
+        Assert.True(stalled.GetProperty("isStalled").GetBoolean());
+        Assert.True(stalled.GetProperty("idleSeconds").GetInt32() >= 29 * 60);
+
+        Assert.Equal(404, (await RunAsync(() => _h.UploadsApi(Stranger, NewTab()).ListOpen(job, default))).Status);       // a job a person is not on does not exist for them
+    }
+
+    [Fact]
+    public async Task An_upload_can_be_carried_on_from_a_new_page_only_by_the_person_who_started_it()
+    {
+        var data = Pdf(2300);
+        var (job, tab, _, upload) = await StartedAsync(data);
+        await RunAsync(() => _h.UploadsApi(Editor, tab, body: Slice(data, 0, 1000), chunkSha256: Hex(data[..1000])).Append(job, upload, 0, default));
+
+        var reloaded = NewTab();                                                                                            // a reloaded page is a new session
+        var blocked = await RunAsync(() => _h.UploadsApi(Editor, reloaded, body: Slice(data, 1000, 1000)).Append(job, upload, 1000, default));
+        var stranger = await RunAsync(() => _h.UploadsApi(Owner, NewTab()).Resume(job, upload, default));
+        var resumed = await RunAsync(() => _h.UploadsApi(Editor, reloaded).Resume(job, upload, default));
+        var carried = await RunAsync(() => _h.UploadsApi(Editor, reloaded, body: Slice(data, 1000, 1000), chunkSha256: Hex(data[1000..2000])).Append(job, upload, 1000, default));
+
+        Assert.Equal(404, blocked.Status);                                                   // not until it is taken over
+        Assert.Equal(404, stranger.Status);                                                  // someone else's upload reads as missing
+        Assert.Equal((200, 1000L, 2300L), (resumed.Status, resumed["receivedBytes"].GetInt64(), resumed["totalBytes"].GetInt64()));
+        Assert.Equal(2000L, carried["receivedBytes"].GetInt64());
+    }
+
+    [Fact]
+    public async Task The_person_who_started_an_upload_can_cancel_it_from_any_page_and_it_stops_being_listed()
+    {
+        var (job, _, _, upload) = await StartedAsync(Pdf(2300));
+
+        var cancelled = await RunAsync(() => _h.UploadsApi(Editor, NewTab()).Abort(job, upload, default));          // from a different page than the one that started it
+
+        Assert.True(cancelled.Ok);
+        Assert.True(cancelled["cancelled"].GetBoolean());
+        Assert.Empty((await RunAsync(() => _h.UploadsApi(Viewer, NewTab()).ListOpen(job, default))).Body.EnumerateArray());
+    }
+
+    [Fact]
+    public async Task A_viewer_cannot_cancel_someone_elses_upload()
+    {
+        var (job, _, _, upload) = await StartedAsync(Pdf(2300));
+
+        var refused = await RunAsync(() => _h.UploadsApi(Viewer, NewTab()).Abort(job, upload, default));
+
+        Assert.False(refused.Ok);
+        Assert.Single((await RunAsync(() => _h.UploadsApi(Viewer, NewTab()).ListOpen(job, default))).Body.EnumerateArray());   // still there
+    }
 }

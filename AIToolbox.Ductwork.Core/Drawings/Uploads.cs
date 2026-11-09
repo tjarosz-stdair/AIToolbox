@@ -12,6 +12,12 @@ public sealed record UploadSettings
     public long MaxFileBytes { get; init; } = 1024L * 1024 * 1024;
     public TimeSpan SessionLifetime { get; init; } = TimeSpan.FromHours(24);
     public int MaxOpenPerJob { get; init; } = 5;
+
+    /// <summary>
+    /// How long an open upload may go without a piece arriving before it counts as stalled. A browser that is sending keeps this fresh with every piece, so
+    /// a stalled upload is one whose sender has gone: a closed tab, a failed request. Stalled uploads are cleared automatically when a job needs the room.
+    /// </summary>
+    public TimeSpan StalledAfter { get; init; } = TimeSpan.FromMinutes(10);
 }
 
 public sealed record BeginUpload(string FileName, long TotalBytes, string? Sha256Hex);
@@ -33,6 +39,12 @@ public sealed record UploadSessionRecord
     public DateTime LastActivityUtc { get; init; }
     public DateTime ExpiresUtc { get; init; }
     public bool IsExpired { get; init; }
+
+    /// <summary>Seconds since a piece last arrived (or the upload began), by the database's clock.</summary>
+    public int IdleSeconds { get; init; }
+
+    /// <summary>Open, not expired, and nothing has arrived for longer than the stalled threshold.</summary>
+    public bool IsStalled { get; init; }
     public Guid? SourceFilePublicId { get; init; }
     public long ChunkBytes { get; init; }
 }
@@ -94,7 +106,13 @@ public sealed class UploadService
             var open = await ScalarAsync<int>(t.Connection, t.Transaction, t.Token,
                 "SELECT COUNT(*) FROM ductwork.UploadSession WHERE JobId = @j AND Status = 'Open' AND ExpiresUtc > SYSUTCDATETIME();", ("@j", jobId));
             if (open >= _settings.MaxOpenPerJob)
-                throw new JobRuleViolationException($"This job already has {open} uploads in progress. Let them finish or cancel one.");
+            {
+                // Uploads whose sender has gone (a failed request, a closed tab) must never keep a job from taking new ones, so make the room they hold.
+                open -= await ClearStalledAsync(t, jobId);
+                if (open >= _settings.MaxOpenPerJob)
+                    throw new JobRuleViolationException(
+                        $"This job already has {open} uploads in progress. Let them finish, or cancel one on the Drawings tab. An upload that has not moved for {StalledMinutes} minutes is cleared automatically.");
+            }
 
             var staging = "uploads/" + Guid.NewGuid().ToString("N");
             var id = await ScalarAsync<long>(t.Connection, t.Transaction, t.Token,
@@ -112,6 +130,29 @@ public sealed class UploadService
                 JobRepository.Json(new() { ["fileName"] = name, ["bytes"] = request.TotalBytes })));
             return session;
         }, editToken, requires: JobCapability.Edit);
+
+    private int StalledMinutes => (int)Math.Max(1, Math.Round(_settings.StalledAfter.TotalMinutes));
+
+    /// <summary>Closes this job's stalled uploads inside the caller's transaction and frees their staging space. Returns how many it cleared.</summary>
+    private async Task<int> ClearStalledAsync(JobTxn t, long jobId)
+    {
+        var stalled = await ReadSessionAsync(t.Connection, t.Transaction,
+            $"WHERE u.JobId = {jobId} AND u.Status = 'Open' AND u.ExpiresUtc > SYSUTCDATETIME() AND DATEDIFF(SECOND, u.LastActivityUtc, SYSUTCDATETIME()) >= {(int)_settings.StalledAfter.TotalSeconds}",
+            t.Token, forUpdate: true);
+        var cleared = 0;
+        foreach (var session in stalled)
+        {
+            var moved = await JobRepository.ExecAsync(t.Connection, t.Transaction, "UPDATE ductwork.UploadSession SET Status = 'Expired' WHERE UploadSessionId = @id AND Status = 'Open';",
+                t.Token, ("@id", session.UploadSessionId));
+            if (moved == 0) continue;
+            await _store.DeleteStagingAsync(session.StagingKey, t.Token);
+            await t.AuditAtCurrentVersionAsync(new AuditEntry("drawings", "upload.cleared",
+                $"The upload of \"{session.OriginalName}\" had not moved for {StalledMinutes} minutes and was cleared to make room.", "UploadSession", session.PublicId.ToString("D")));
+            cleared++;
+        }
+
+        return cleared;
+    }
 
     // ------------------------------------------------------------------ pieces
 
@@ -242,6 +283,33 @@ public sealed class UploadService
         }
     }
 
+    /// <summary>
+    /// Takes an unfinished upload over for the current browser session so it can carry on from where it stopped. An upload belongs to the session that
+    /// started it, and a reloaded page or another tab is a different session, so without this a half-sent file could only be thrown away. Only the person who
+    /// started it may do this: the bytes already here are theirs, and the whole-file hash given at the start still has to match when it finishes.
+    /// </summary>
+    public async Task<UploadSessionRecord> ResumeAsync(Guid uploadId, AuditContext context, CancellationToken cancellationToken = default)
+    {
+        context.EnsureValid();
+        var session = await GetAsync(uploadId, cancellationToken) ?? throw new KeyNotFoundException("That upload does not exist.");
+        if (context.ActorType != ActorType.User || session.StartedBy != context.ActorEmail) throw new KeyNotFoundException("That upload does not exist.");
+
+        return await JobTxn.RunAsync(_open, session.JobId, context, cancellationToken, async t =>
+        {
+            t.RequireEditable();
+            var current = (await ReadSessionAsync(t.Connection, t.Transaction, "WHERE u.UploadSessionId = @id", t.Token, ("@id", session.UploadSessionId), forUpdate: true)).Single();
+            if (current.Status != UploadStatus.Open) throw new JobRuleViolationException($"This upload is {current.Status.ToString().ToLowerInvariant()}. Start it again.");
+            if (current.IsExpired) throw new JobRuleViolationException("This upload expired. Start it again.");
+
+            await JobRepository.ExecAsync(t.Connection, t.Transaction,
+                "UPDATE ductwork.UploadSession SET StartedSessionId = @s, LastActivityUtc = SYSUTCDATETIME() WHERE UploadSessionId = @id;",
+                t.Token, ("@s", context.SessionId), ("@id", current.UploadSessionId));
+            await t.AuditAtCurrentVersionAsync(new AuditEntry("drawings", "upload.resumed",
+                $"Carried on uploading \"{current.OriginalName}\" from {current.ReceivedBytes:N0} of {current.TotalBytes:N0} bytes.", "UploadSession", current.PublicId.ToString("D")));
+            return current with { StartedSessionId = context.SessionId, IdleSeconds = 0, IsStalled = false };
+        }, requires: JobCapability.Edit);
+    }
+
     public async Task<bool> AbortAsync(Guid uploadId, AuditContext context, CancellationToken cancellationToken = default)
     {
         var session = await GetAsync(uploadId, cancellationToken) ?? throw new KeyNotFoundException("That upload does not exist.");
@@ -290,6 +358,13 @@ public sealed class UploadService
     }
 
     // ------------------------------------------------------------------ reads
+
+    /// <summary>The job's uploads that are still open, oldest first, each saying whether it has stalled. These are what the Drawings tab lists so a person can cancel or resume them.</summary>
+    public async Task<IReadOnlyList<UploadSessionRecord>> ListOpenAsync(long jobId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _open(cancellationToken);
+        return await ReadSessionAsync(connection, null, "WHERE u.JobId = @j AND u.Status = 'Open' AND u.ExpiresUtc > SYSUTCDATETIME() ORDER BY u.StartedUtc, u.UploadSessionId", cancellationToken, ("@j", jobId));
+    }
 
     public async Task<UploadSessionRecord?> GetAsync(Guid uploadId, CancellationToken cancellationToken = default)
     {
@@ -395,7 +470,8 @@ public sealed class UploadService
         """
         SELECT u.UploadSessionId, u.PublicId, u.JobId, u.OriginalName, u.TotalBytes, u.ExpectedSha256, u.ReceivedBytes, u.Status, u.StagingKey,
                u.StartedBy, u.StartedSessionId, u.StartedUtc, u.LastActivityUtc, u.ExpiresUtc,
-               CASE WHEN u.ExpiresUtc <= SYSUTCDATETIME() THEN 1 ELSE 0 END, f.PublicId
+               CASE WHEN u.ExpiresUtc <= SYSUTCDATETIME() THEN 1 ELSE 0 END, f.PublicId,
+               DATEDIFF(SECOND, u.LastActivityUtc, SYSUTCDATETIME())
         FROM ductwork.UploadSession u{HINT}
         LEFT JOIN ductwork.SourceFile f ON f.SourceFileId = u.SourceFileId
         """;
@@ -416,8 +492,11 @@ public sealed class UploadService
                 ExpectedSha256 = r.IsDBNull(5) ? null : Convert.ToHexString((byte[])r[5]).ToLowerInvariant(),
                 ReceivedBytes = r.GetInt64(6), Status = Enum.Parse<UploadStatus>(r.GetString(7)), StagingKey = r.GetString(8), StartedBy = r.GetString(9),
                 StartedSessionId = r.GetString(10), StartedUtc = r.GetDateTime(11), LastActivityUtc = r.GetDateTime(12), ExpiresUtc = r.GetDateTime(13),
-                IsExpired = r.GetInt32(14) == 1, SourceFilePublicId = r.IsDBNull(15) ? null : r.GetGuid(15), ChunkBytes = _settings.ChunkBytes
+                IsExpired = r.GetInt32(14) == 1, SourceFilePublicId = r.IsDBNull(15) ? null : r.GetGuid(15), ChunkBytes = _settings.ChunkBytes,
+                IdleSeconds = r.GetInt32(16)
             });
+        for (var i = 0; i < list.Count; i++)
+            list[i] = list[i] with { IsStalled = list[i].Status == UploadStatus.Open && !list[i].IsExpired && list[i].IdleSeconds >= _settings.StalledAfter.TotalSeconds };
         return list;
     }
 

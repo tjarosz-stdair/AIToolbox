@@ -39,6 +39,9 @@ public sealed record ActivityReport
     public required IReadOnlyList<PersonOnJobRow> PeopleOnJobs { get; init; }
     public required IReadOnlyList<ActiveArchiveRow> ArchiveOperations { get; init; }
     public required int OpenUploads { get; init; }
+
+    /// <summary>Open uploads with no piece in the last ten minutes: a closed page or a failed request left them holding a job's upload slot.</summary>
+    public int StalledUploads { get; init; }
 }
 
 public sealed record MonthCount(string Month, int Created, int Completed);
@@ -187,11 +190,13 @@ public sealed class StatusRepository
             r => new ActiveArchiveRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetDateTime(5), Str(r, 6), r.GetInt64(7), r.IsDBNull(8) ? null : r.GetInt64(8)), ct);
 
         var uploads = await ScalarAsync<int>(c, "SELECT COUNT(*) FROM ductwork.UploadSession WHERE Status = 'Open' AND ExpiresUtc > SYSUTCDATETIME();", ct);
+        var stalledUploads = await ScalarAsync<int>(c,
+            "SELECT COUNT(*) FROM ductwork.UploadSession WHERE Status = 'Open' AND ExpiresUtc > SYSUTCDATETIME() AND LastActivityUtc < DATEADD(MINUTE, -10, SYSUTCDATETIME());", ct);
 
         return new ActivityReport
         {
             AsOfUtc = DateTime.UtcNow, JobsByState = await StatesAsync(c, ct), TasksQueued = queued, TasksRunning = running, JobsWithActiveTasks = jobsWithTasks, OldestQueuedSeconds = oldest,
-            ActiveTasks = tasks, ActiveTasksTotal = queued + running, OpenJobs = open, OpenJobsTotal = openTotal, PeopleOnJobs = people, ArchiveOperations = archives, OpenUploads = uploads
+            ActiveTasks = tasks, ActiveTasksTotal = queued + running, OpenJobs = open, OpenJobsTotal = openTotal, PeopleOnJobs = people, ArchiveOperations = archives, OpenUploads = uploads, StalledUploads = stalledUploads
         };
     }
 

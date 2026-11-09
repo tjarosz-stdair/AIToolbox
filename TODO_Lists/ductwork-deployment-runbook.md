@@ -41,7 +41,10 @@ Steps 2 and 3 can be done before the new app is deployed. The migrations only ad
 4. Uploads go in pieces of 8 MB by default, which fits IIS's default request limit of about 28 MB. If you ever raise
    `Ductwork:UploadChunkBytes` above roughly 24 MB, raise `maxAllowedContentLength` in `web.config` to match (the largest piece the app
    accepts is 24 MB and the largest request 32 MB).
-5. Deploy. The app registers the tool on start (`DatabaseInitializer` adds `DuctworkTakeoff` to the tools list, switched off); it does **not** touch the
+5. **WebDAV.** IIS's WebDAV module answers `PUT` and `DELETE` with a **405** before the app sees them, which breaks uploading drawings (pieces are sent with `PUT`), cancelling an
+   upload, and every edit in the workbench. `AIToolbox.Web/web.config` removes the module for this site only, and publishing keeps those lines. If a site was published
+   without it, add `<remove name="WebDAVModule" />` under `<modules>` and `<remove name="WebDAV" />` under `<handlers>` (before the `aspNetCore` handler) in the deployed `web.config`.
+6. Deploy. The app registers the tool on start (`DatabaseInitializer` adds `DuctworkTakeoff` to the tools list, switched off); it does **not** touch the
    ductwork schema unless `Ductwork:RunMigrationsOnStartup` is turned on, which it should not be.
 
 ## 3. The database
@@ -276,6 +279,9 @@ Every earlier feature turned up problems the first time it ran for real. Expect 
 | Worker logs "incompatible contract version" and stops | Site and worker are different major versions | Upgrade the worker (section 8). |
 | Worker gets 401 or 403 | Key wrong, disabled, or missing a scope | Create a new key from the Workers card; it holds the right scopes. |
 | "Drawings folder cannot be written" | App pool identity lacks modify rights, or the path is wrong | Section 4.1. |
+| Dropping a file gives a **405** | IIS's WebDAV module is answering `PUT`/`DELETE` | Section 2, step 5: remove the module in the site's `web.config`. |
+| "This job already has N uploads in progress" | Uploads left open by a closed page or a failed request count against the job's limit (5) | Open the Drawings tab: the **Uploads in progress** card lists them with **Cancel** and **Resume**, and **Clear N stalled** cancels the ones that have stopped. Any that has not moved for 10 minutes is also cleared automatically the next time a file is added. |
+| Upload fails | The row says why and offers **Retry** (carries on the same upload from where the server has it) and **Discard** (cancels it on the server) | Fix the cause, then Retry. |
 | Upload fails with 413 | A request limit smaller than the upload piece | Section 2, step 4. |
 | Restore keeps retrying with "you do not have permissions" | The app's database login lacks `ALTER` on the `ductwork` schema | Section 3.2. The status page names it. |
 | Progress does not update live | WebSockets off, or a proxy blocks them | Section 2, step 3. The pages fall back to polling every few seconds, so nothing is lost. |
@@ -296,6 +302,7 @@ Every earlier feature turned up problems the first time it ran for real. Expect 
 | `Ductwork:MaxUploadBytes` | 1 GB | The largest single drawing file. |
 | `Ductwork:UploadChunkBytes` | 8 MB (64 KB to 24 MB) | The piece size the browser uploads in. |
 | `Ductwork:UploadSessionHours` / `MaxOpenUploadsPerJob` | 24 / 5 | How long an unfinished upload is kept, and how many a job may have open. |
+| `Ductwork:UploadStalledMinutes` | 10 (1 to 240) | Minutes without a piece before an open upload counts as stalled. Stalled uploads show as such, and are cleared when a job needs the room. |
 | `Ductwork:LockExpirySeconds` / `LockHeartbeatSeconds` / `TakeoverTimeoutSeconds` | 60 / 15 / 60 | The single-editor lock. |
 | `Ductwork:TaskLeaseSeconds` / `TaskRetryBackoffSeconds` | 120 / 15 | How long a worker may be quiet before its task is taken back, and the base delay before a retry. |
 | `Ductwork:ArchivePurgeBatchRows` | 2,000 (100 to 20,000) | Rows removed per statement when purging a job. |

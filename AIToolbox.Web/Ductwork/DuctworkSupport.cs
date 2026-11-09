@@ -120,12 +120,16 @@ public sealed class DuctworkOptions
     public int UploadSessionHours { get; set; } = 24;
     public int MaxOpenUploadsPerJob { get; set; } = 5;
 
+    /// <summary>Minutes without a piece arriving before an open upload counts as stalled. Stalled uploads are cleared automatically when a job needs the room.</summary>
+    public int UploadStalledMinutes { get; set; } = 10;
+
     public UploadSettings ToUploadSettings() => new()
     {
         ChunkBytes = Math.Clamp(UploadChunkBytes, 64 * 1024, DuctworkUploadLimits.MaxChunkBytes),
         MaxFileBytes = Math.Max(1024 * 1024, MaxUploadBytes),
         SessionLifetime = TimeSpan.FromHours(Math.Max(1, UploadSessionHours)),
-        MaxOpenPerJob = Math.Max(1, MaxOpenUploadsPerJob)
+        MaxOpenPerJob = Math.Max(1, MaxOpenUploadsPerJob),
+        StalledAfter = TimeSpan.FromMinutes(Math.Clamp(UploadStalledMinutes, 1, 240))
     };
 
     public LockSettings ToLockSettings() => new()

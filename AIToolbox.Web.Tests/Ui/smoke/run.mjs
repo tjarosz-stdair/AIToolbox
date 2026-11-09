@@ -73,6 +73,52 @@ try {
 
   await step("overview tab", async () => { await tab("overview", "Job details", "People on this job", "ed@example.com", "Progress", "Lifecycle", "Complete job", "Time on this job", "2.00 h"); });
   await step("drawings tab", async () => { await tab("drawings", "Drop PDF drawings here", "mech.pdf", "Sheets (2)", "no text"); });
+  await step("uploads left open by a failed or closed page are listed and can be cancelled", async () => {
+    await fetch(`${base}/__seed-uploads`, { method: "POST" });
+    await s.eval("location.hash = '#/overview'");
+    await tab("drawings", "Uploads in progress (2)", "stuck-405.pdf", "half-sent.pdf", "stalled", "nothing has arrived for 25 min, no data was sent", "started by ed@example.com", "Clear 2 stalled", "Resume");
+    // Only the person who started an upload can carry it on: the other person's has Cancel and no Resume.
+    const resumes = await s.eval("[...document.querySelectorAll('[data-open-uploads] button')].filter((b) => b.textContent === 'Resume').length");
+    if (resumes !== 1) throw new Error(`Expected one Resume button (for the upload that is mine), found ${resumes}.`);
+    // Cancel one: ask, confirm, and it leaves the list.
+    await s.eval("[...document.querySelectorAll('[data-open-uploads] button')].find((b) => b.textContent === 'Cancel').click()");
+    await s.waitFor("document.querySelector('.dw-dialog')", 5000, "the confirmation");
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Cancel upload').click()");
+    await s.waitFor("document.body.innerText.includes('Uploads in progress (1)')", 8000, "the list to drop to one upload");
+    // And the rest can be cleared at once.
+    await s.eval("[...document.querySelectorAll('[data-open-uploads] button')].find((b) => b.textContent.startsWith('Clear')).click()");
+    await s.waitFor("document.querySelector('.dw-dialog')", 5000, "the confirmation");
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Clear them').click()");
+    await s.waitFor("!document.querySelector('[data-open-uploads]')", 8000, "the card to go once nothing is open");
+  });
+
+  await step("a file whose pieces are refused says why and can be retried or discarded, and never just hangs", async () => {
+    const drop = (name) => s.eval(`(() => { const dt = new DataTransfer(); dt.items.add(new File([new TextEncoder().encode('%PDF-1.4 ' + 'x'.repeat(200))], '${name}')); const i = document.querySelector('.dw-drop input[type=file]'); i.files = dt.files; i.dispatchEvent(new Event('change')); })()`);
+    const buttons = "[...document.querySelectorAll('.dw-uploadrow button')].map((b) => b.textContent).join('|')";
+    await s.eval("location.hash = '#/overview'");
+    await tab("drawings", "Drop PDF drawings here");
+
+    // Refused on the first piece, then accepted: Retry carries on and the file arrives.
+    await drop("fail-405-once.pdf");
+    await s.waitFor(`(${buttons}).includes('Retry')`, 15000, "Retry on the failed upload");
+    if (!(await s.eval(`(${buttons}).includes('Discard')`))) throw new Error("A failed upload has no Discard button.");
+    const reason = await s.eval("document.querySelector('.dw-uploadstatus')?.textContent || ''");
+    if (!reason || reason === "Starting…") throw new Error("A failed upload does not say why it failed.");
+    await s.eval("[...document.querySelectorAll('.dw-uploadrow button')].find((b) => b.textContent === 'Retry').click()");
+    await s.waitFor("(document.querySelector('.dw-uploadstatus')?.textContent || '').startsWith('Stored')", 15000, "the retried upload to be stored");
+
+    // Refused every time: Discard cancels it on the server, so it stops holding one of the job's upload slots.
+    await drop("fail-405-always.pdf");
+    await s.waitFor(`(${buttons}).includes('Discard')`, 15000, "Discard on the failed upload");
+    await s.eval("[...document.querySelectorAll('.dw-uploadrow button')].find((b) => b.textContent === 'Discard').click()");
+    await s.waitFor("![...document.querySelectorAll('.dw-uploadrow')].some((r) => r.textContent.includes('fail-405-always'))", 8000, "the discarded row to go");
+    await new Promise((r) => setTimeout(r, 6000));          // past one refresh of the open-uploads list: it must not reappear there either
+    if (await s.eval("!!document.querySelector('[data-open-uploads]')")) throw new Error("A discarded upload is still listed as open.");
+    // The browser logs each refused piece. They are the point of this step, so they are expected; anything else logged is still a failure.
+    const unexpected = s.takeErrors().filter((e) => !/405 \(Method Not Allowed\)/.test(e));
+    if (unexpected.length) throw new Error(`The page reported errors: ${unexpected.join(" | ")}`);
+  });
+
   await step("setup tab", async () => { await tab("setup", "Building types and multipliers", "Type 4", "26 confirmed", "Type 5", "not set", "Views and scales"); });
   await step("detection tab", async () => { await tab("tasks", "Run detection", "detect-residential-labels", "classify-crops (hosted vision)", "Work on this job"); });
   await step("review tab outlines the views found on a sheet and lets a person go to one", async () => {

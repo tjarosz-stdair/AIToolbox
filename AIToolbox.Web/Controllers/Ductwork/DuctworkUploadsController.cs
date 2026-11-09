@@ -23,6 +23,17 @@ public sealed class DuctworkUploadsController(JobRepository jobs, EditLockServic
         return Json(View(session), 201);
     }
 
+    /// <summary>
+    /// The job's uploads that are still open, each with who started it, how far it got and whether it has stalled. A person can see here what is holding the
+    /// job's upload slots, and cancel or carry on with any of them.
+    /// </summary>
+    [HttpGet("uploads")]
+    public async Task<IActionResult> ListOpen(long jobId, CancellationToken ct)
+    {
+        await RequireMemberAsync(jobs, jobId, Email, ct);
+        return Json((await uploads.ListOpenAsync(jobId, ct)).Select(View));
+    }
+
     /// <summary>Where the upload is up to. A browser that lost its connection asks this before sending the next piece.</summary>
     [HttpGet("uploads/{uploadId:guid}")]
     public async Task<IActionResult> Status(long jobId, Guid uploadId, CancellationToken ct)
@@ -47,6 +58,19 @@ public sealed class DuctworkUploadsController(JobRepository jobs, EditLockServic
         var checksum = Request.Headers[ChunkChecksumHeader].ToString();
         var session = await uploads.AppendAsync(uploadId, offset, Request.Body, string.IsNullOrWhiteSpace(checksum) ? null : checksum, Audit(), ct);
         return Json(View(session));
+    }
+
+    /// <summary>
+    /// Carries an unfinished upload on in this browser session. The person who started it picks the same file again and the pieces already here are kept;
+    /// the whole-file check at the end still has to pass, so a different file under the same name cannot slip through.
+    /// </summary>
+    [HttpPost("uploads/{uploadId:guid}/resume")]
+    public async Task<IActionResult> Resume(long jobId, Guid uploadId, CancellationToken ct)
+    {
+        await RequireMemberAsync(jobs, jobId, Email, ct);
+        var existing = await uploads.GetAsync(uploadId, ct);
+        if (existing is null || existing.JobId != jobId) throw new KeyNotFoundException("That upload does not exist.");
+        return Json(View(await uploads.ResumeAsync(uploadId, Audit(), ct)));
     }
 
     [HttpPost("uploads/{uploadId:guid}/complete")]
@@ -93,7 +117,8 @@ public sealed class DuctworkUploadsController(JobRepository jobs, EditLockServic
     private static object View(UploadSessionRecord s) => new
     {
         uploadId = s.PublicId, fileName = s.OriginalName, totalBytes = s.TotalBytes, receivedBytes = s.ReceivedBytes, status = s.Status,
-        chunkBytes = s.ChunkBytes, expiresUtc = s.ExpiresUtc, isExpired = s.IsExpired, fileId = s.SourceFilePublicId
+        chunkBytes = s.ChunkBytes, expiresUtc = s.ExpiresUtc, isExpired = s.IsExpired, fileId = s.SourceFilePublicId,
+        startedBy = s.StartedBy, startedUtc = s.StartedUtc, lastActivityUtc = s.LastActivityUtc, idleSeconds = s.IdleSeconds, isStalled = s.IsStalled
     };
 
     private static object FileView(SourceFileRecord f) => new

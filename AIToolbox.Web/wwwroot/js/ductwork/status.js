@@ -47,7 +47,7 @@ export async function startStatus(root, boot = readBoot(), api = createApi({ bas
         ["Tasks waiting", a.tasksQueued, a.tasksQueued ? "warning" : null, a.oldestQueuedSeconds != null ? `oldest ${duration(a.oldestQueuedSeconds)}` : null],
         ["Jobs in process", a.openJobsTotal, null, `${a.jobsWithActiveTasks} with work in flight`],
         ["People on jobs", new Set(a.peopleOnJobs.map((p) => p.userEmail)).size, null, "heard from in the last 2 minutes"],
-        ["Uploads in progress", a.openUploads, null],
+        ["Uploads in progress", a.openUploads, a.stalledUploads ? "warning" : null, a.stalledUploads ? `${a.stalledUploads} stalled` : null],
         ["Archive operations", a.archiveOperations.length, a.archiveOperations.length ? "primary" : null]
       ]),
       h("h3", {}, "Work in flight"), activeTasks(a),

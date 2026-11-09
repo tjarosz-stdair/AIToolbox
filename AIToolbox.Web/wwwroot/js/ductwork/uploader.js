@@ -24,8 +24,9 @@ export class Upload {
    * @param file       a File (or anything with name, size, slice, arrayBuffer)
    * @param onProgress ({ sent, total, state }) => void
    * @param retryDelaysMs how long to wait before each retry of a piece
+   * @param resumeUploadId carry on an upload that is already open on the server (one this page did not start, or that was left by an earlier page)
    */
-  constructor({ api, jobId, file, onProgress = () => {}, retryDelaysMs = [500, 1500, 4000, 8000], hashFile = true }) {
+  constructor({ api, jobId, file, onProgress = () => {}, retryDelaysMs = [500, 1500, 4000, 8000], hashFile = true, resumeUploadId = null }) {
     this.api = api;
     this.jobId = jobId;
     this.file = file;
@@ -33,7 +34,7 @@ export class Upload {
     this.retryDelaysMs = retryDelaysMs;
     this.hashFile = hashFile;
     this.cancelled = false;
-    this.uploadId = null;
+    this.uploadId = resumeUploadId;
     this.sent = 0;
   }
 
@@ -48,18 +49,31 @@ export class Upload {
 
   _check() { if (this.cancelled) throw new UploadCancelled(); }
 
-  /** Sends the whole file and returns the stored file's record. */
+  /**
+   * Sends the whole file and returns the stored file's record. Calling it again after a failure carries on the same upload from where the server says it
+   * is up to, so a retry does not start the file over; if no upload was ever started it begins one.
+   */
   async run() {
     this._report("starting");
-    let wholeHash = null;
-    if (this.hashFile && this.file.size <= WHOLE_FILE_HASH_LIMIT) {
-      this._report("checking");
-      wholeHash = await sha256Hex(this.file);
+    let begun;
+    if (this.uploadId) {
+      // Taking the upload over for this page (an upload belongs to the session that started it), then checking it is for this file.
+      begun = await this.api.post(`${this.base}/${this.uploadId}/resume`);
+      if (begun.totalBytes !== this.file.size) {
+        throw Object.assign(new Error(`That file is ${this.file.size.toLocaleString("en-US")} bytes, and this upload was for ${begun.totalBytes.toLocaleString("en-US")} bytes. It is not the same file.`), { code: "wrong-file" });
+      }
+    } else {
+      let wholeHash = null;
+      if (this.hashFile && this.file.size <= WHOLE_FILE_HASH_LIMIT) {
+        this._report("checking");
+        wholeHash = await sha256Hex(this.file);
+      }
+
+      this._check();
+      begun = await this.api.post(this.base, { fileName: this.file.name, totalBytes: this.file.size, sha256: wholeHash });
+      this.uploadId = begun.uploadId;
     }
 
-    this._check();
-    const begun = await this.api.post(this.base, { fileName: this.file.name, totalBytes: this.file.size, sha256: wholeHash });
-    this.uploadId = begun.uploadId;
     const chunk = begun.chunkBytes;
     this.sent = begun.receivedBytes || 0;
 

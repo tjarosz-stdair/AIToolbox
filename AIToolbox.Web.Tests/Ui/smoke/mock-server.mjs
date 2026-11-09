@@ -93,6 +93,12 @@ export function startServer(state = createState()) {
     const url = new URL(req.url, "http://x");
     const p = url.pathname;
     try {
+      if (p === "/__seed-uploads" && req.method === "POST") {
+        // Two uploads left open: one of this person's that never got a piece in (the 405 case), and another person's that was half sent.
+        state.uploads.set("stuck1", { id: "stuck1", total: 5000, received: 0, chunk: 4096, name: "stuck-405.pdf", bytes: [], stalled: true, idle: 1500, by: "owner@example.com" });
+        state.uploads.set("stuck2", { id: "stuck2", total: 8000, received: 4096, chunk: 4096, name: "half-sent.pdf", bytes: [], stalled: true, idle: 3000, by: "ed@example.com" });
+        return json(res, 200, { seeded: 2 });
+      }
       if (p === "/__state") return json(res, 200, { violations: state.violations, calls: state.calls, entities: state.entities, lockHeld: state.lockHeld, job: state.job, uploads: [...state.uploads.values()].map((u) => ({ id: u.id, received: u.received, total: u.total })), files: state.files, sheets: state.sheets, types: state.types, findings: state.findings, rules: state.rules, tags: state.tags, approvals: state.approvals, steps: state.steps });
       if (p === "/Ductwork") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("jobs")); }
       if (/^\/Ductwork\/Jobs\/\d+$/.test(p)) { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("job", "", url.searchParams)); }
@@ -137,7 +143,7 @@ export function startServer(state = createState()) {
     if (!req.headers["x-ductwork-tab"] || req.headers["x-ductwork-tab"].length < 8) state.violations.push(`no tab id: ${method} ${route}`);
     if (method !== "GET" && req.headers.requestverificationtoken !== "test-token") state.violations.push(`no antiforgery token: ${method} ${route}`);
     // Everything that changes a job's content needs the fencing token. These do not: they are not edits of content.
-    const exempt = /(\/tags|\/members|\/baseline|\/activity|\/lock|\/vision|\/uploads\/[^/]+$|\/rules\/preview|\/cancel|^\/jobs\/1\/(complete|close|reopen|archive|restore)|^\/admin)/;
+    const exempt = /(\/tags|\/members|\/baseline|\/activity|\/lock|\/vision|\/uploads\/[^/]+$|\/uploads\/[^/]+\/resume|\/rules\/preview|\/cancel|^\/jobs\/1\/(complete|close|reopen|archive|restore)|^\/admin)/;
     const needsLock = (m, r) => m !== "GET" && r.startsWith("/jobs/1") && !exempt.test(r);
     if (needsLock(method, route) && !req.headers["x-ductwork-fencing-token"]) {
       state.violations.push(`no fencing token: ${method} ${route}`);
@@ -211,6 +217,12 @@ export function startServer(state = createState()) {
       if (route === "/admin/task-bindings") return json(res, 200, [{ taskBindingId: 1, taskType: "detect-residential-labels", producerId: 1, evalRunId: 1, sendsDrawingContentToHostedModel: false, maxAttempts: 3, activeFromUtc: "2026-10-16T12:00:00Z", retiredUtc: null, createdBy: "admin@example.com" }]);
       if (route === "/admin/task-bindings/producers") return json(res, 200, [{ producerId: 1, kind: "Algorithm", label: "residential-label-counter 0.1.0", supportsVision: false, evalRuns: [{ evalRunId: 1, taskKey: "bind", startedUtc: "2026-10-16T12:00:00Z", finishedUtc: null }] }]);
       if (route === "/admin/vision-policy") return json(res, 200, { policy: { enabled: false, allowedProviderIds: [], approverRule: "EditPermission", noticeText: "Notice", noticeVersion: 1, maxPagesPerApproval: 10, maxImagesPerPage: 6, requireReason: true, approvalLifetimeMinutes: 60, standingTaskTypes: [], standingMaxPagesPerJob: 0, changedBy: "", changedUtc: null }, providers: [{ providerId: 7, name: "Foundry Vision", model: "vision-1", governanceRoute: "Microsoft Foundry", enabled: true, eligible: true, whyNot: null }, { providerId: 8, name: "Plain", model: "text", governanceRoute: null, enabled: true, eligible: false, whyNot: "The provider is not vision-enabled." }] });
+      if (route === "/jobs/1/uploads") {
+        const now = Date.now();
+        return json(res, 200, [...state.uploads.values()].filter((u) => u.open !== false && !u.done).map((u) => ({
+          uploadId: u.id, fileName: u.name, totalBytes: u.total, receivedBytes: u.received, status: "Open", chunkBytes: u.chunk, startedBy: u.by || "owner@example.com",
+          startedUtc: new Date(now - (u.idle || 0) * 1000 - 60000).toISOString(), lastActivityUtc: new Date(now - (u.idle || 0) * 1000).toISOString(), idleSeconds: u.idle || 0, isStalled: !!u.stalled, isExpired: false })));
+      }
       let uploadStatus;
       if ((uploadStatus = m(/^\/jobs\/1\/uploads\/([^/]+)$/))) { const u = state.uploads.get(uploadStatus[1]); return u ? json(res, 200, { uploadId: u.id, receivedBytes: u.received, totalBytes: u.total, status: "Open", chunkBytes: u.chunk }) : err(res, 404, "not-found", "No such upload."); }
       return err(res, 404, "not-found", `mock has no GET ${route}`);
@@ -277,12 +289,19 @@ export function startServer(state = createState()) {
     if (method === "POST" && route === "/admin/task-bindings") return json(res, 201, bodyJson());
 
     // ---- uploads
+    if (method === "DELETE" && (r = m(/^\/jobs\/1\/uploads\/([^/]+)$/))) { const u = state.uploads.get(r[1]); if (!u) return err(res, 404, "not-found", "No such upload."); u.open = false; return json(res, 200, { cancelled: true }); }
+    if (method === "POST" && (r = m(/^\/jobs\/1\/uploads\/([^/]+)\/resume$/))) {
+      const u = state.uploads.get(r[1]); if (!u || u.open === false) return err(res, 422, "rule", "This upload is aborted. Start it again.");
+      u.stalled = false; u.idle = 0; return json(res, 200, { uploadId: u.id, fileName: u.name, totalBytes: u.total, receivedBytes: u.received, status: "Open", chunkBytes: u.chunk });
+    }
     if (method === "POST" && route === "/jobs/1/uploads") {
       const b = bodyJson(); const id = `u${state.uploads.size + 1}`; const u = { id, total: b.totalBytes, received: 0, chunk: 4096, name: b.fileName, sha: b.sha256, bytes: [] };
       state.uploads.set(id, u); return json(res, 201, { uploadId: id, fileName: b.fileName, totalBytes: b.totalBytes, receivedBytes: 0, status: "Open", chunkBytes: u.chunk });
     }
     if (method === "PUT" && (r = m(/^\/jobs\/1\/uploads\/([^/]+)$/))) {
       const u = state.uploads.get(r[1]); const offset = Number(url.searchParams.get("offset"));
+      // What a site with IIS's WebDAV module in front of it does to a PUT: a 405 before the app is reached. "-once" fails the first piece only.
+      if (u.name.startsWith("fail-405") && (!u.name.includes("once") || !u.failedOnce)) { u.failedOnce = true; res.writeHead(405, { "Content-Type": "text/html" }); return res.end("<h1>405 Method Not Allowed</h1>"); }
       if (offset !== u.received) return json(res, 409, { code: "offset-mismatch", error: "wrong offset", expectedOffset: u.received });
       if (!req.headers["x-chunk-sha256"] || req.headers["x-chunk-sha256"].length !== 64) state.violations.push("no chunk hash");
       u.bytes.push(body); u.received += body.length;
@@ -292,6 +311,7 @@ export function startServer(state = createState()) {
       const u = state.uploads.get(r[1]); const all = Buffer.concat(u.bytes);
       const { createHash } = await import("node:crypto");
       if (u.sha && createHash("sha256").update(all).digest("hex") !== u.sha) return err(res, 422, "rule", "checksum mismatch");
+      u.done = true;
       return json(res, 201, { fileId: `f-${u.id}`, fileName: u.name, bytes: all.length, sha256: u.sha, contentType: "application/pdf", revision: 1, duplicateOf: null, uploadedBy: "owner@example.com", uploadedUtc: "2026-10-16T12:00:00Z" });
     }
 
