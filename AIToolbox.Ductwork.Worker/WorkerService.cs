@@ -35,7 +35,15 @@ public sealed class WorkerService : BackgroundService
         ? _handlers.TaskTypes.ToArray()
         : _options.TaskTypes.Where(t => _handlers.Find(t) is not null).ToArray();
 
-    private string DrainPath => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_options.ScratchRoot.TrimEnd('/', '\\'))) ?? ".", _options.DrainFileName);
+    /// <summary>
+    /// The scratch folder as a full path, taken relative to the worker's own folder and not to wherever the process happens to be running. This has to be a full path:
+    /// a task's folder is handed to a child process both as its working directory and inside the paths it is told to read, and a relative path means a different
+    /// place the second time it is resolved (<c>scratch\task-1</c> becomes <c>scratch\task-1\scratch\task-1</c>). A Windows service also starts in System32, so a relative
+    /// path would not even point at the worker's folder.
+    /// </summary>
+    private string ScratchRoot => Path.GetFullPath(_options.ScratchRoot, AppContext.BaseDirectory);
+
+    private string DrainPath => Path.Combine(Path.GetDirectoryName(ScratchRoot.TrimEnd('/', '\\')) ?? ".", _options.DrainFileName);
 
     private bool _serverDrain;
 
@@ -58,7 +66,8 @@ public sealed class WorkerService : BackgroundService
             return;
         }
 
-        Directory.CreateDirectory(_options.ScratchRoot);
+        Directory.CreateDirectory(ScratchRoot);
+        _logger.LogInformation("Scratch folder: {Path}. Drain file: {Drain}.", ScratchRoot, DrainPath);
         SweepScratch();
 
         if (!await HandshakeAsync(stoppingToken)) return;
@@ -150,7 +159,7 @@ public sealed class WorkerService : BackgroundService
 
     private async Task RunTaskAsync(ClaimedTask task, CancellationToken hostStopping)
     {
-        var scratch = Path.Combine(_options.ScratchRoot, $"task-{task.TaskId}-{task.Attempt}");
+        var scratch = Path.Combine(ScratchRoot, $"task-{task.TaskId}-{task.Attempt}");
         using var taskStop = CancellationTokenSource.CreateLinkedTokenSource(hostStopping);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(Math.Max(1, _options.TaskTimeoutMinutes)));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(taskStop.Token, deadline.Token);
@@ -279,7 +288,7 @@ public sealed class WorkerService : BackgroundService
     {
         try
         {
-            foreach (var directory in Directory.EnumerateDirectories(_options.ScratchRoot, "task-*")) DeleteScratch(directory);
+            foreach (var directory in Directory.EnumerateDirectories(ScratchRoot, "task-*")) DeleteScratch(directory);
         }
         catch (IOException ex)
         {

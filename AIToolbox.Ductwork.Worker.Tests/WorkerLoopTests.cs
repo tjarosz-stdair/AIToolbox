@@ -145,6 +145,34 @@ public sealed class WorkerLoopTests : IDisposable
     // ---- the happy path
 
     [Fact]
+    public async Task A_relative_scratch_setting_still_gives_every_task_a_full_path_under_the_workers_own_folder()
+    {
+        // The default setting is the relative name "scratch". A task's folder goes to a child process as its working directory and inside the paths it is
+        // told to read, so a relative path is resolved twice and points nowhere: the first real deployment failed with "no such file: scratch\\task-1-1\\x.pdf".
+        var api = new FakeApi();
+        api.Queue.Enqueue(api.NewTask());
+        var relative = "scratch-test-" + Guid.NewGuid().ToString("N")[..8];
+        string? seen = null;
+        var handler = new LambdaHandler("test", (c, ct) => { seen = c.ScratchDirectory; return OkManifest(c); });
+        var (service, _) = Build(api, [handler], o => o.ScratchRoot = relative);
+
+        try
+        {
+            await service.StartAsync(CancellationToken.None);
+            await EventuallyAsync(() => api.Results.Count == 1);
+            await service.StopAsync(CancellationToken.None);
+
+            Assert.True(Path.IsPathFullyQualified(seen!));
+            Assert.StartsWith(Path.Combine(AppContext.BaseDirectory, relative), seen);       // under the worker's folder, not wherever the process was started
+        }
+        finally
+        {
+            try { Directory.Delete(Path.Combine(AppContext.BaseDirectory, relative), recursive: true); }
+            catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task A_claimed_task_is_run_in_its_own_scratch_folder_reported_and_cleaned_up()
     {
         var api = new FakeApi();
