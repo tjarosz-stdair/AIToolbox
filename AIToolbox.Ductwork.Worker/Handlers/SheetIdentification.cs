@@ -17,7 +17,11 @@ public sealed class SheetIdentification(IProcessRunner runner, IOptions<WorkerOp
     /// Identifies and records the pages of each file that are not recorded yet. Safe to repeat: pages already recorded are left alone, so a retry after
     /// a failure does the rest. Returns how many pages were recorded.
     /// </summary>
-    public async Task<int> RecordMissingAsync(TaskContext context, CancellationToken ct, string? expectedProducer = null)
+    public async Task<int> RecordMissingAsync(TaskContext context, CancellationToken ct, string? expectedProducer = null) =>
+        (await ReadAndRecordAsync(context, ct, expectedProducer)).Recorded;
+
+    /// <summary>The same, and says what it did, including when it did nothing: a run that changed nothing must not look like one that worked.</summary>
+    public async Task<SheetReadSummary> ReadAndRecordAsync(TaskContext context, CancellationToken ct, string? expectedProducer = null)
     {
         var sidecar = options.Value.Sidecar;
         if (!IsAvailable)
@@ -27,6 +31,7 @@ public sealed class SheetIdentification(IProcessRunner runner, IOptions<WorkerOp
         var recorded = input.Sheets.GroupBy(s => s.FileId).ToDictionary(g => g.Key, g => g.Select(s => s.PageNo).ToHashSet());
         var files = input.Files.Where(f => f.DuplicateOf is null).ToList();
         var total = 0;
+        var already = files.Sum(f => recorded.GetValueOrDefault(f.FileId)?.Count ?? 0);
 
         for (var i = 0; i < files.Count; i++)
         {
@@ -70,14 +75,28 @@ public sealed class SheetIdentification(IProcessRunner runner, IOptions<WorkerOp
             total += reply.Recorded;
         }
 
-        context.ReportProgress(files.Count, files.Count, "Sheets recorded");
-        return total;
+        var summary = new SheetReadSummary(total, already, files.Count);
+        context.ReportProgress(files.Count, files.Count, summary.Describe());
+        return summary;
     }
 
     private static string Tail(string text)
     {
         var trimmed = text.Trim();
         return trimmed.Length <= 600 ? trimmed : "..." + trimmed[^600..];
+    }
+}
+
+/// <summary>What reading the sheets of a job's files did: pages newly recorded, pages that were already recorded (and so left alone), and how many files there were.</summary>
+public sealed record SheetReadSummary(int Recorded, int AlreadyRecorded, int Files)
+{
+    public string Describe()
+    {
+        if (Recorded > 0)
+            return $"Recorded {Recorded} page{(Recorded == 1 ? "" : "s")} from {Files} file{(Files == 1 ? "" : "s")}" + (AlreadyRecorded > 0 ? $"; {AlreadyRecorded} already recorded {(AlreadyRecorded == 1 ? "was" : "were")} left as {(AlreadyRecorded == 1 ? "it is" : "they are")}." : ".");
+        if (AlreadyRecorded > 0)
+            return $"Nothing to do: all {AlreadyRecorded} page{(AlreadyRecorded == 1 ? " was" : "s were")} already recorded, and recorded pages are not read again.";
+        return Files == 0 ? "This job has no files to read." : "No pages were found in the files.";
     }
 }
 
@@ -88,7 +107,7 @@ public sealed class IdentifySheetsHandler(SheetIdentification identification) : 
 
     public async Task<string> RunAsync(TaskContext context, CancellationToken cancellationToken)
     {
-        await identification.RecordMissingAsync(context, cancellationToken, context.Task.Producer.Key());
+        await identification.ReadAndRecordAsync(context, cancellationToken, context.Task.Producer.Key());
         return JsonSerializer.Serialize(new TaskResultManifest
         {
             ContractVersion = ContractInfo.Version, TaskType = context.Task.TaskType, TaskPublicId = context.Task.TaskPublicId.ToString("D"),

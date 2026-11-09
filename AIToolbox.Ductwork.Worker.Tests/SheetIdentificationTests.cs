@@ -107,6 +107,27 @@ public sealed class SheetIdentificationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_task_says_what_it_did_and_says_so_when_it_did_nothing()
+    {
+        // Pages already recorded (by hand, or by an earlier browser) are not read again, and a person watching a run that changed nothing is told so.
+        var (context, api, file) = Setup();
+        api.Input = api.Input with { Sheets = [Existing(file, 1), Existing(file, 2, "M1.3")] };
+        var runner = new FakeRunner(args => Pages(args, (1, "M1.2", "Plan", "Mechanical"), (2, "M1.3", "Plan", "Mechanical")));
+
+        var none = await new SheetIdentification(runner, Opts()).ReadAndRecordAsync(context, default);
+
+        Assert.Equal((0, 2, 1), (none.Recorded, none.AlreadyRecorded, none.Files));
+        Assert.Equal("Nothing to do: all 2 pages were already recorded, and recorded pages are not read again.", none.Describe());
+        Assert.Equal("Nothing to do: all 2 pages were already recorded, and recorded pages are not read again.", context.Progress.Message);
+
+        var (fresh, _, _) = Setup();
+        var some = await new SheetIdentification(new FakeRunner(args => Pages(args, (1, "M0.1", "Other", "Mechanical"), (2, "M1.2", "Plan", "Mechanical"))), Opts()).ReadAndRecordAsync(fresh, default);
+        Assert.Equal("Recorded 2 pages from 1 file.", some.Describe());
+        Assert.Equal("Recorded 1 page from 1 file; 1 already recorded was left as it is.", new SheetReadSummary(1, 1, 1).Describe());
+        Assert.Equal("This job has no files to read.", new SheetReadSummary(0, 0, 0).Describe());
+    }
+
+    [Fact]
     public async Task A_file_whose_pages_are_all_recorded_is_not_sent_again()
     {
         var (context, api, file) = Setup();

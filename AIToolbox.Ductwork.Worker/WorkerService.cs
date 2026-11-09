@@ -196,6 +196,17 @@ public sealed class WorkerService : BackgroundService
                 return;
             }
 
+            // A task that ends between two heartbeats would otherwise never show its last message ("Recorded 3 pages"), so say it once more before the result.
+            try
+            {
+                var (done, total, message) = context.Progress;
+                await _api.HeartbeatAsync(task.TaskId, done, total, message, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is ApiException or HttpRequestException)
+            {
+                _logger.LogDebug("The final progress for task {TaskId} could not be sent: {Message}", task.TaskId, ex.Message);
+            }
+
             var reply = await _api.SubmitResultAsync(task.TaskId, manifest, null, hostStopping.IsCancellationRequested ? CancellationToken.None : hostStopping);
             _logger.LogInformation("Task {TaskId} done: {Entities} item(s), {Findings} finding(s){Cancelled}.", task.TaskId, reply.Entities, reply.Findings, reply.Cancelled ? " (the server had cancelled it)" : "");
         }

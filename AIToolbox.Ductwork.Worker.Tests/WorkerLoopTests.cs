@@ -15,6 +15,7 @@ internal sealed class FakeApi : IDuctworkApi
     public ConcurrentQueue<(long Id, string Json)> Results { get; } = new();
     public ConcurrentQueue<(long Id, string Error, bool Retryable)> Failures { get; } = new();
     public ConcurrentQueue<long> Heartbeats { get; } = new();
+    public ConcurrentQueue<string?> HeartbeatMessages { get; } = new();
     public ConcurrentQueue<string> Claims { get; } = new();
     public Func<long, HeartbeatReply> OnHeartbeat { get; set; } = _ => new(true, false);
     public Exception? HandshakeError { get; set; }
@@ -42,6 +43,7 @@ internal sealed class FakeApi : IDuctworkApi
     public Task<HeartbeatReply> HeartbeatAsync(long taskId, int done, int? total, string? message, CancellationToken ct)
     {
         Heartbeats.Enqueue(taskId);
+        HeartbeatMessages.Enqueue(message);
         return Task.FromResult(OnHeartbeat(taskId));
     }
 
@@ -143,6 +145,22 @@ public sealed class WorkerLoopTests : IDisposable
     }, ContractJson.Options));
 
     // ---- the happy path
+
+    [Fact]
+    public async Task The_last_thing_a_task_says_is_sent_even_when_it_finishes_between_two_heartbeats()
+    {
+        var api = new FakeApi();
+        api.Queue.Enqueue(api.NewTask());
+        var handler = new LambdaHandler("test", (c, ct) => { c.ReportProgress(1, 1, "Recorded 3 pages from 1 file."); return OkManifest(c); });
+        var (service, _) = Build(api, [handler]);
+        service.HeartbeatOverride = TimeSpan.FromMinutes(10);                          // no periodic heartbeat will happen in this test
+
+        await service.StartAsync(CancellationToken.None);
+        await EventuallyAsync(() => api.Results.Count == 1);
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.Contains("Recorded 3 pages from 1 file.", api.HeartbeatMessages);        // so the Detection tab can say what the task did
+    }
 
     [Fact]
     public async Task A_relative_scratch_setting_still_gives_every_task_a_full_path_under_the_workers_own_folder()
