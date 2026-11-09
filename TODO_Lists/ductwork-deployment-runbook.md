@@ -260,6 +260,7 @@ hosted model" **off**. Do this for each of the three. The Detection tab of a job
 Sign in as a normal user, not as the account you set it up with.
 
 1. Open **Ductwork** from the home page tile. Create a job and upload a real drawing set (a small one first). Watch the upload finish.
+   Once the files are stored, the page asks a worker to read their sheets and shows its progress (the **identify-sheets** task, which must be switched on). Use a **new** job for this: pages recorded by the browser's basic fallback are not re-read.
 2. **Setup**: add the building types and confirm their multipliers.
 3. **Detection**: run `identify-sheets`, then the others. Watch the progress move live (it should without refreshing).
 4. **Review**: open a sheet, check the outlines sit on the drawing, verify one item, reject one, add one by hand, undo one.

@@ -712,3 +712,36 @@ test("open uploads read as stalled, moving or someone else's, and the page's own
   assert.equal(namesDiffer(base, { name: "plan.PDF" }), false);
   assert.equal(namesDiffer(base, { name: "other.pdf" }), true);
 });
+
+// ------------------------------------------------------------------ reading the sheets of stored files
+
+test("only files with no sheets, and that are not copies, are waiting to be read", async () => {
+  const { filesNeedingSheets } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/sheet-reading.js");
+  const files = [{ fileId: "a" }, { fileId: "b" }, { fileId: "c", duplicateOf: "a" }];
+
+  assert.deepEqual(filesNeedingSheets(files, [{ fileId: "a" }]).map((f) => f.fileId), ["b"]);
+  assert.deepEqual(filesNeedingSheets(files, []).map((f) => f.fileId), ["a", "b"]);
+  assert.deepEqual(filesNeedingSheets([], null), []);
+});
+
+test("sheet reading is asked for once, waited for, and given up on after a second try, with the reason", async () => {
+  const { nextStep } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/sheet-reading.js");
+  const unread = [{ fileId: "a" }];
+  const task = (over) => ({ processingTaskId: 1, taskType: "identify-sheets", status: "Succeeded", progressDone: 0, progressTotal: null, ...over });
+
+  assert.equal(nextStep([], [], 0).action, "done");
+  assert.equal(nextStep(unread, [], 0).action, "queue");
+  assert.equal(nextStep(unread, [task({ taskType: "detect-residential-labels", status: "Running" })], 0).action, "queue");   // another kind of work is not this one
+  const waiting = nextStep(unread, [task({ status: "Queued" })], 1);
+  assert.deepEqual([waiting.action, waiting.message], ["wait", "Waiting for a worker to read the sheets of 1 file…"]);
+  const running = nextStep([{}, {}], [task({ status: "Running", progressDone: 1, progressTotal: 4, progressMessage: "plan.pdf" })], 1);
+  assert.equal(running.message, "Reading the sheets of 2 files (25%)… plan.pdf");
+
+  // It ended without recording the file: one more try, then the reason, so a person is never left watching a spinner.
+  assert.equal(nextStep(unread, [task({ status: "Succeeded" })], 1).action, "queue");
+  const failed = nextStep(unread, [task({ status: "Failed", errorMessage: "Reading the sheets failed (exit 1)." })], 2);
+  assert.deepEqual([failed.action, failed.message], ["give-up", "Reading the sheets failed (exit 1)."]);
+  assert.match(nextStep(unread, [task({ status: "Succeeded" })], 2).message, /no sheets were recorded/);
+  // The newest task is the one that counts.
+  assert.equal(nextStep(unread, [task({ processingTaskId: 1, status: "Running" }), task({ processingTaskId: 2, status: "Succeeded" })], 1).action, "wait");
+});

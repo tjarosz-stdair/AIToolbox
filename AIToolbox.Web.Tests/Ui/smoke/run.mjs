@@ -119,6 +119,19 @@ try {
     if (unexpected.length) throw new Error(`The page reported errors: ${unexpected.join(" | ")}`);
   });
 
+  await step("a stored file with no sheets is read by a worker, not guessed at in the browser", async () => {
+    await fetch(`${base}/__seed-unread-file`, { method: "POST" });
+    await s.eval("location.hash = '#/overview'");
+    await tab("drawings", "1 file has no sheets yet", "Read sheets", "Record pages in the browser (basic)");
+    // Asking for the reading queues the identify-sheets task and says what it is waiting for. It writes no placeholder pages itself.
+    await s.eval("[...document.querySelectorAll('[data-sheet-reader] button')].find((b) => b.textContent === 'Read sheets').click()");
+    await s.waitFor("document.body.innerText.includes('Waiting for a worker to read the sheets')", 10000, "the waiting message");
+    const st = await state();
+    const queued = (st.tasks || []).filter((t) => t.taskType === "identify-sheets").length;
+    if (queued < 1) throw new Error("The identify-sheets task was not queued.");
+    await fetch(`${base}/__unseed-unread-file`, { method: "POST" });
+  });
+
   await step("setup tab", async () => { await tab("setup", "Building types and multipliers", "Type 4", "26 confirmed", "Type 5", "not set", "Views and scales"); });
   await step("detection tab", async () => { await tab("tasks", "Run detection", "detect-residential-labels", "classify-crops (hosted vision)", "Work on this job"); });
   await step("review tab outlines the views found on a sheet and lets a person go to one", async () => {

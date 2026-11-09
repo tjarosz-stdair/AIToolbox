@@ -93,13 +93,22 @@ export function startServer(state = createState()) {
     const url = new URL(req.url, "http://x");
     const p = url.pathname;
     try {
+      if (p === "/__seed-unread-file" && req.method === "POST") {
+        state.files.push({ fileId: "f-unread", fileName: "unread.pdf", bytes: 4096, sha256: "b".repeat(64), contentType: "application/pdf", revision: 1, duplicateOf: null, uploadedBy: "owner@example.com", uploadedUtc: "2026-10-16T12:00:00Z" });
+        return json(res, 200, { seeded: 1 });
+      }
+      if (p === "/__unseed-unread-file" && req.method === "POST") {
+        state.files = state.files.filter((f) => f.fileId !== "f-unread");
+        state.tasks = state.tasks.filter((t) => t.taskType !== "identify-sheets");
+        return json(res, 200, { ok: true });
+      }
       if (p === "/__seed-uploads" && req.method === "POST") {
         // Two uploads left open: one of this person's that never got a piece in (the 405 case), and another person's that was half sent.
         state.uploads.set("stuck1", { id: "stuck1", total: 5000, received: 0, chunk: 4096, name: "stuck-405.pdf", bytes: [], stalled: true, idle: 1500, by: "owner@example.com" });
         state.uploads.set("stuck2", { id: "stuck2", total: 8000, received: 4096, chunk: 4096, name: "half-sent.pdf", bytes: [], stalled: true, idle: 3000, by: "ed@example.com" });
         return json(res, 200, { seeded: 2 });
       }
-      if (p === "/__state") return json(res, 200, { violations: state.violations, calls: state.calls, entities: state.entities, lockHeld: state.lockHeld, job: state.job, uploads: [...state.uploads.values()].map((u) => ({ id: u.id, received: u.received, total: u.total })), files: state.files, sheets: state.sheets, types: state.types, findings: state.findings, rules: state.rules, tags: state.tags, approvals: state.approvals, steps: state.steps });
+      if (p === "/__state") return json(res, 200, { violations: state.violations, calls: state.calls, entities: state.entities, tasks: state.tasks, lockHeld: state.lockHeld, job: state.job, uploads: [...state.uploads.values()].map((u) => ({ id: u.id, received: u.received, total: u.total })), files: state.files, sheets: state.sheets, types: state.types, findings: state.findings, rules: state.rules, tags: state.tags, approvals: state.approvals, steps: state.steps });
       if (p === "/Ductwork") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("jobs")); }
       if (/^\/Ductwork\/Jobs\/\d+$/.test(p)) { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("job", "", url.searchParams)); }
       if (p === "/Ductwork/Archives") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("archives")); }
@@ -276,7 +285,7 @@ export function startServer(state = createState()) {
     if (method === "POST" && (r = m(/^\/jobs\/1\/rules\/([^/]+)\/approve$/))) { const rule = state.rules.find((x) => x.ruleId === r[1]); rule.status = "Approved"; return json(res, 200, rule); }
     if (method === "POST" && (r = m(/^\/jobs\/1\/rules\/([^/]+)\/apply$/))) { const e = entity("e2"); if (e) bump(e, { size: "4x12x7", resolutionSource: "Rule" }); return json(res, 200, { batchId: "b", changed: 1, skipped: 0, conflicts: 0, findingsRaised: 0 }); }
     if (method === "POST" && (r = m(/^\/jobs\/1\/findings\/([^/]+)\/resolve$/))) { const f = state.findings.find((x) => x.findingId === r[1]); Object.assign(f, { state: "Resolved", resolvedByKind: bodyJson().kind, resolvedBy: "owner@example.com" }); return json(res, 200, f); }
-    if (method === "POST" && route === "/jobs/1/tasks") { const t = { ...state.tasks[0], processingTaskId: state.tasks.length + 1, status: "Queued", progressDone: 0, progressTotal: null, finishedUtc: null }; state.tasks.push(t); return json(res, 201, t); }
+    if (method === "POST" && route === "/jobs/1/tasks") { const t = { ...state.tasks[0], taskType: bodyJson().taskType || state.tasks[0].taskType, processingTaskId: state.tasks.length + 1, status: "Queued", progressDone: 0, progressTotal: null, finishedUtc: null }; state.tasks.push(t); return json(res, 201, t); }
     if (method === "POST" && route === "/jobs/1/vision/disclosure") return json(res, 200, { canApprove: true, problems: [], pageCount: 1, imageBudget: 6, lifetimeMinutes: 60, noticeText: "Drawing content leaves this server.", noticeVersion: 2, requireReason: true, provider: { providerId: 7, name: "Foundry Vision", model: "vision-1", host: "foundry.example", governanceRoute: "Microsoft Foundry" }, sheets: [{ sheetId: "s2", sheetNumber: "M1.2", title: "Level 2", pageNo: 2, fileName: "mech.pdf" }] });
     if (method === "POST" && route === "/jobs/1/vision-approvals") { const a = { approvalId: "a1", kind: "PerRun", status: "Active", approvedBy: "owner@example.com", approvedUtc: "2026-10-16T12:00:00Z", expiresUtc: "2099-01-01T00:00:00Z", isExpired: false, sheetIds: ["s2"], pageCount: 1, imageBudget: 6, imagesSent: 0, reason: bodyJson().reason, noticeVersion: 2 }; state.approvals.push(a); return json(res, 201, a); }
     if (method === "POST" && (r = m(/^\/admin\/workers\/(\d+)\/drain$/))) { const w = state.workers.find((x) => x.workerInstanceId === Number(r[1])); const on = bodyJson().drain === true; Object.assign(w, { drainRequested: on, status: on ? "Draining" : "Online", drainRequestedBy: on ? "admin@example.com" : null, drainRequestedUtc: on ? "2026-10-16T12:00:00Z" : null }); return json(res, 200, w); }

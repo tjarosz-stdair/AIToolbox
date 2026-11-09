@@ -4,6 +4,7 @@ import { h, clear, fmtBytes, fmtDate, toast, select, badge, titleCase, confirmDi
 import { Upload, UploadCancelled } from "./uploader.js";
 import { openPdf, readPages } from "./pdfpages.js";
 import { describeUpload, visibleUploads, resumeProblem, namesDiffer } from "./upload-list.js";
+import { filesNeedingSheets, nextStep, TASK_TYPE } from "./sheet-reading.js";
 
 const KINDS = ["Plan", "Schedule", "Legend", "Notes", "Detail", "Riser", "Other"];
 
@@ -12,7 +13,7 @@ export async function render(container, ctx) {
   const lists = h("div", {});
   const disposers = [];
   // The uploads this page is sending, or has a row for (a failed one waits there for Retry or Discard). The list of open uploads on the server leaves these out.
-  const live = { owned: new Set(), changed: () => {} };
+  const live = { owned: new Set(), changed: () => {}, read: () => {} };
 
   const refresh = async () => {
     const [files, sheets] = await Promise.all([ctx.files(true), ctx.sheets(true)]);
@@ -21,11 +22,13 @@ export async function render(container, ctx) {
   };
 
   const open = openUploadsCard(ctx, live, uploads, refresh);
+  const reader = sheetReaderCard(ctx, refresh);
   live.changed = open.paint;
-  container.append(dropZone(ctx, uploads, refresh, live), uploads, open.el, lists);
-  await Promise.all([refresh(), open.paint()]);
-  // Uploads left open by a closed page or a failed request are found here whether or not this page started them.
-  const timer = setInterval(() => { if (!document.hidden && container.isConnected) open.paint(); }, 5000);
+  live.read = reader.want;
+  container.append(dropZone(ctx, uploads, refresh, live), uploads, reader.el, open.el, lists);
+  await Promise.all([refresh(), open.paint(), reader.tick()]);
+  // Uploads left open by a closed page or a failed request are found here whether or not this page started them, and a sheet reading in progress is followed.
+  const timer = setInterval(() => { if (!document.hidden && container.isConnected) { open.paint(); reader.tick(); } }, 5000);
   disposers.push(() => clearInterval(timer));
   return { dispose() { disposers.forEach((d) => d()); }, refresh };
 }
@@ -84,9 +87,9 @@ async function startUpload(ctx, file, host, refresh, live, resumeUploadId = null
       const stored = await upload.run();
       release();
       clear(actions);
-      status.textContent = stored.duplicateOf ? "Stored (identical to a file already on this job)" : "Stored. Recording pages…";
-      if (!stored.duplicateOf) await recordPages(ctx, stored, status);
+      status.textContent = stored.duplicateOf ? "Stored (identical to a file already on this job)" : "Stored. A worker will read its sheets.";
       ctx.invalidate("files", "sheets");
+      if (!stored.duplicateOf) live.read();
       await refresh();
       setTimeout(() => row.remove(), 4000);
     } catch (e) {
@@ -114,6 +117,88 @@ async function startUpload(ctx, file, host, refresh, live, resumeUploadId = null
   };
 
   await attempt();
+}
+
+/**
+ * Reading the sheets of the files that have none. A worker does it (the identify-sheets task) and records number, title, discipline, kind and views for every page. This
+ * asks for that task after files are stored, follows it, and tries once more if it ended without recording anything. If the task cannot be queued (it is not switched
+ * on, say) it says so and offers the basic reading in the browser, which records every page as an unnamed plan and is no substitute.
+ */
+function sheetReaderCard(ctx, refresh) {
+  const el = h("div", {});
+  const st = { wanted: false, busy: false, queued: 0, failedToQueue: false };
+
+  const show = (kind, title, body, ...buttons) => {
+    clear(el);
+    el.append(h("div", { class: `alert alert-${kind} d-flex justify-content-between align-items-center flex-wrap gap-2`, role: "status", dataset: { sheetReader: kind } },
+      h("div", {}, h("strong", {}, title), body ? h("div", { class: "small" }, body) : null), h("div", { class: "d-flex gap-1" }, ...buttons)));
+  };
+
+  const queue = async () => {
+    const queued = await ctx.edit(() => ctx.api.post(`/jobs/${ctx.jobId}/tasks`, { taskType: TASK_TYPE, inputManifestRef: null, visionApprovalId: null }));
+    if (queued) { st.queued++; st.failedToQueue = false; return true; }
+    st.failedToQueue = true;
+    return false;
+  };
+
+  const basic = async (unread) => {
+    if (!(await ctx.ensureLock())) return;
+    for (const f of unread) await recordPages(ctx, f, null);
+    st.wanted = false;
+    ctx.invalidate("files", "sheets");
+    await refresh();
+    await tick();
+  };
+
+  const retry = () => { st.queued = 0; st.failedToQueue = false; st.wanted = true; tick(); };
+
+  async function tick() {
+    if (st.busy) return;
+    st.busy = true;
+    try {
+      const [files, sheets] = await Promise.all([ctx.files(true), ctx.sheets(true)]);
+      const unread = filesNeedingSheets(files, sheets);
+      if (!unread.length) {
+        const was = st.wanted || el.firstChild;
+        st.wanted = false;
+        st.queued = 0;
+        st.failedToQueue = false;
+        clear(el);
+        if (was) await refresh();
+        return;
+      }
+
+      const basicButton = h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: !ctx.canChange, onclick: () => basic(unread),
+        title: "Records every page as an unnamed plan, with no title, discipline or views. A page recorded this way is not read again by the sheet reader." }, "Record pages in the browser (basic)");
+
+      const showFailed = () => show("warning", "The sheets could not be read by a worker.", "The reason is in the message that appeared. Reading sheets may not be switched on, or no worker is connected.",
+        h("button", { class: "btn btn-outline-primary btn-sm", type: "button", disabled: !ctx.canChange, onclick: retry }, "Try again"), basicButton);
+      if (st.failedToQueue) { showFailed(); return; }
+
+      if (!st.wanted) {
+        show("info", `${unread.length} file${unread.length === 1 ? " has" : "s have"} no sheets yet.`, "A worker reads each page's number, title and kind. Nothing can be counted until that is done.",
+          h("button", { class: "btn btn-primary btn-sm", type: "button", disabled: !ctx.canChange, onclick: retry }, "Read sheets"), basicButton);
+        return;
+      }
+
+      const tasks = (await ctx.api.get(`/jobs/${ctx.jobId}/tasks`)) || [];
+      const step = nextStep(unread, tasks, st.queued);
+      if (step.action === "wait") { show("info", step.message, "This page updates on its own when it is done."); return; }
+      if (step.action === "give-up") {
+        show("danger", "The sheets could not be read.", step.message, h("button", { class: "btn btn-outline-primary btn-sm", type: "button", disabled: !ctx.canChange, onclick: retry }, "Try again"), basicButton);
+        return;
+      }
+
+      if (await queue()) show("info", "Waiting for a worker to read the sheets…", "This page updates on its own when it is done.");
+      else showFailed();
+    } catch (e) {
+      show("warning", "The state of sheet reading could not be checked.", e.message || "");
+    } finally {
+      st.busy = false;
+    }
+  }
+
+  return { el, tick, want() { st.queued = 0; st.failedToQueue = false; st.wanted = true; return tick(); } };
 }
 
 /**
@@ -213,7 +298,7 @@ function filesTable(ctx, files, sheets, refresh) {
       actions.push(h("button", {
         class: "btn btn-outline-primary btn-sm", type: "button",
         onclick: async (ev) => { ev.target.disabled = true; if (await ctx.ensureLock()) { await recordPages(ctx, f, null); ctx.invalidate("sheets"); await refresh(); } ev.target.disabled = false; }
-      }, "Record pages"));
+      }, "Record pages (basic)"));
     }
 
     return h("tr", {}, h("td", {}, f.fileName, f.duplicateOf ? h("span", { class: "ms-2" }, badge("copy", "warning")) : null),
