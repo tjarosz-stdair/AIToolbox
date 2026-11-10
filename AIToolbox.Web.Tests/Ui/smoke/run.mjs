@@ -185,6 +185,33 @@ try {
     await s.eval("document.querySelector('[data-layers] summary').click()");
   });
 
+  await step("the tree and details panes collapse, and full screen can be left with the button or Esc", async () => {
+    const visible = (sel) => s.eval(`(() => { const e = document.querySelector('${sel}'); return !!e && e.offsetParent !== null && e.getBoundingClientRect().width > 0; })()`);
+    const stageWidth = () => s.eval("document.querySelector('.dw-stage').getBoundingClientRect().width");
+    const before = await stageWidth();
+    await s.eval("document.querySelector('[data-toggle-left]').click()");
+    if (await visible(".dw-left")) throw new Error("The tree is still showing after it was hidden.");
+    await s.waitFor(`document.querySelector('.dw-stage').getBoundingClientRect().width > ${before} + 100`, 4000, "the sheet to widen");
+    if (await s.eval("localStorage.getItem('dw-review-hide-left')") !== "1") throw new Error("The hidden tree was not remembered.");
+    await s.eval("document.querySelector('[data-toggle-left]').click()");
+    if (!(await visible(".dw-left"))) throw new Error("The tree did not come back.");
+    await s.eval("document.querySelector('[data-toggle-panel]').click()");
+    if (await visible(".dw-itempanel")) throw new Error("The details panel is still showing after it was hidden.");
+    await s.eval("document.querySelector('[data-toggle-panel]').click()");
+    // Full screen covers the window, shows an exit button, and Esc (with no tool active) leaves it.
+    await s.eval("document.querySelector('[data-full-screen]').click()");
+    await s.waitFor("document.querySelector('.dw-reviewwrap').classList.contains('dw-fs')", 3000, "full screen");
+    if (!(await visible("[data-exit-full-screen]"))) throw new Error("There is no Exit full screen button.");
+    const box = await s.eval("(() => { const r = document.querySelector('.dw-reviewwrap').getBoundingClientRect(); return [r.width, r.height, innerWidth, innerHeight]; })()");
+    if (box[0] < box[2] - 2 || box[1] < box[3] - 2) throw new Error(`Full screen does not fill the window: ${box}`);
+    await s.eval("document.querySelector('[data-exit-full-screen]').click()");
+    if (await s.eval("document.querySelector('.dw-reviewwrap').classList.contains('dw-fs')")) throw new Error("The button did not leave full screen.");
+    await s.eval("document.querySelector('[data-full-screen]').click()");
+    await s.press("Escape");
+    if (await s.eval("document.querySelector('.dw-reviewwrap').classList.contains('dw-fs')")) throw new Error("Esc did not leave full screen.");
+    if (await s.eval("document.body.classList.contains('dw-fs-lock')")) throw new Error("The page stayed locked from scrolling.");
+  });
+
   await step("an item is found in the tree, selected, and verified from the keyboard (taking the lock on the way)", async () => {
     for (let i = 0; i < 4 && !(await s.eval("!!document.querySelector('[data-id=\"e1\"]')")); i++) await s.eval("(() => { const t = document.querySelector('.dw-twisty[aria-expanded=\"false\"]'); if (t) t.click(); })()");
     await s.waitFor("document.querySelector('[data-id=\"e1\"]')", 8000, "item e1 in the tree");

@@ -50,7 +50,34 @@ export async function render(container, ctx) {
   els.notice = h("div", { class: "dw-truncation" });
   const left = h("div", { class: "dw-left" }, els.filters, els.tree);
   const center = h("div", { class: "dw-center" }, els.top, els.stage);
-  container.append(els.notice, h("div", { class: "dw-review" }, left, center, els.panel));
+  els.review = h("div", { class: "dw-review" }, left, center, els.panel);
+  els.wrap = h("div", { class: "dw-reviewwrap" }, els.notice, els.review);
+  container.append(els.wrap);
+
+  // ---- layout: collapsible panes and full screen (the pane choices are remembered per browser)
+  const paneKey = (name) => `dw-review-hide-${name}`;
+  const readPane = (name) => { try { return localStorage.getItem(paneKey(name)) === "1"; } catch { return false; } };
+  const writePane = (name, on) => { try { localStorage.setItem(paneKey(name), on ? "1" : "0"); } catch { /* remembering is a convenience */ } };
+  st.hideLeft = readPane("left");
+  st.hidePanel = readPane("panel");
+  st.fullScreen = false;
+  const exitFs = h("button", { class: "dw-fs-exit btn btn-dark btn-sm", type: "button", title: "Exit full screen (Esc)", dataset: { exitFullScreen: "" }, onclick: () => setFullScreen(false) }, "✕ Exit full screen");
+  els.wrap.append(exitFs);
+
+  function applyLayout() {
+    els.wrap.classList.toggle("dw-fs", st.fullScreen);
+    els.review.classList.toggle("dw-noleft", st.hideLeft);
+    els.review.classList.toggle("dw-nopanel", st.hidePanel);
+    document.body.classList.toggle("dw-fs-lock", st.fullScreen);
+    // The viewer's resize observer redraws at the new size and keeps the person's zoom and position.
+  }
+
+  function setFullScreen(on) { st.fullScreen = on; applyLayout(); paintTop(); }
+  function togglePane(name) {
+    if (name === "left") { st.hideLeft = !st.hideLeft; writePane("left", st.hideLeft); }
+    else { st.hidePanel = !st.hidePanel; writePane("panel", st.hidePanel); }
+    applyLayout(); paintTop();
+  }
 
   st.viewer = new SheetViewer(els.stage, {
     onSelect: (id, { additive } = {}) => selectItem(id, { additive }),
@@ -483,6 +510,8 @@ export async function render(container, ctx) {
     sheetSel.addEventListener("change", () => showSheet(sheetSel.value, { keepSelection: false }));
     const tool = (id, text, title) => h("button", { class: `btn btn-sm ${st.tool === id ? "btn-primary" : "btn-outline-secondary"}`, type: "button", title, disabled: id !== "select" && !ctx.canChange, onclick: () => setTool(st.tool === id ? "select" : id) }, text);
     els.top.append(
+      h("button", { class: `btn btn-sm ${st.hideLeft ? "btn-outline-primary" : "btn-outline-secondary"}`, type: "button", "aria-pressed": !st.hideLeft, dataset: { toggleLeft: "" },
+        title: st.hideLeft ? "Show the item tree" : "Hide the item tree to give the drawing more room", onclick: () => togglePane("left") }, st.hideLeft ? "▶ Tree" : "◀ Tree"),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: idx <= 0, title: "Previous sheet", onclick: () => showSheet(st.sheets[idx - 1].sheetId, { keepSelection: false }) }, "‹"),
       sheetSel,
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: idx < 0 || idx >= st.sheets.length - 1, title: "Next sheet", onclick: () => showSheet(st.sheets[idx + 1].sheetId, { keepSelection: false }) }, "›"),
@@ -492,6 +521,10 @@ export async function render(container, ctx) {
       }, `Left-out pages (${leftOut})`) : null,
       st.layers?.list?.length ? layersControl() : null,
       sheet ? h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", title: "Change this sheet's number, title, kind or whether it is counted", dataset: { editSheet: "" }, onclick: () => editSheet(sheet) }, "Edit sheet…") : null,
+      h("span", { class: "dw-sep" }),
+      h("button", { class: `btn btn-sm ${st.hidePanel ? "btn-outline-primary" : "btn-outline-secondary"}`, type: "button", "aria-pressed": !st.hidePanel, dataset: { togglePanel: "" },
+        title: st.hidePanel ? "Show the details panel" : "Hide the details panel to give the drawing more room", onclick: () => togglePane("panel") }, st.hidePanel ? "Details ◀" : "Details ▶"),
+      h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", dataset: { fullScreen: "" }, title: "Full screen: the drawing and panes fill the window (Esc to leave)", onclick: () => setFullScreen(!st.fullScreen) }, "⛶ Full screen"),
       h("span", { class: "dw-sep" }),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", title: "Fit page (F)", onclick: () => st.viewer.fit() }, "Fit"),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", onclick: () => st.viewer.zoomBy(1.25), "aria-label": "Zoom in" }, "+"),
@@ -673,7 +706,7 @@ export async function render(container, ctx) {
           class: "btn btn-link btn-sm text-danger p-0 ms-auto", type: "button", disabled: !ctx.canChange,
           onclick: async () => { if (await ctx.edit(() => ctx.api.del(`/jobs/${ctx.jobId}/regions/${r.regionId}`), { ok: "Removed." })) await refreshSheets(); }
         }, "Remove"))) : h("div", { class: "small text-muted" }, "None."),
-      h("div", { class: "small text-muted mt-3" }, "Keys: J next, K previous, V verify, X reject, U undo, F fit, Esc stop a tool."));
+      h("div", { class: "small text-muted mt-3" }, "Keys: J next, K previous, V verify, X reject, U undo, F fit, Esc stop a tool or leave full screen."));
     return wrap;
   }
 
@@ -688,7 +721,7 @@ export async function render(container, ctx) {
       case "j": step(1); break;
       case "k": step(-1); break;
       case "f": st.viewer.fit(); break;
-      case "escape": if (st.tool !== "select") { st.retraceId = null; setTool("select"); } else selectItem(null); break;
+      case "escape": if (st.tool !== "select") { st.retraceId = null; setTool("select"); } else if (st.fullScreen) setFullScreen(false); else selectItem(null); break;
       case "enter": if (st.viewer.tracing) st.viewer.finishTrace(); else return; break;
       case "backspace": if (st.viewer.tracing) st.viewer.undoTracePoint(); else return; break;
       case "v": if (e && ctx.canChange && e.resolutionSource !== "UserAdded" && e.reviewStatus !== "Verified") review(e, "Verified"); break;
@@ -716,7 +749,7 @@ export async function render(container, ctx) {
   }
 
   return {
-    dispose() { document.removeEventListener("keydown", onKey); offInvalid(); st.viewer.dispose(); },
+    dispose() { document.removeEventListener("keydown", onKey); document.body.classList.remove("dw-fs-lock"); offInvalid(); st.viewer.dispose(); },
     refresh: async () => { setEntities(await ctx.entities(true)); paintAll(); }
   };
 }

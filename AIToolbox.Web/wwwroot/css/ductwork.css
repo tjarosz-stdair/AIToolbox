@@ -66,6 +66,22 @@
 /* ---- review: tree, viewer, item panel */
 .dw-review { display: grid; grid-template-columns: 330px minmax(0, 1fr) 350px; gap: .75rem; height: calc(100vh - 270px); min-height: 560px; }
 @media (max-width: 1200px) { .dw-review { grid-template-columns: 290px minmax(0, 1fr); } .dw-itempanel { display: none; } }
+.dw-review.dw-noleft { grid-template-columns: minmax(0, 1fr) 350px; }
+.dw-review.dw-nopanel { grid-template-columns: 330px minmax(0, 1fr); }
+.dw-review.dw-noleft.dw-nopanel { grid-template-columns: minmax(0, 1fr); }
+.dw-review.dw-noleft > .dw-left, .dw-review.dw-nopanel > .dw-itempanel { display: none; }
+@media (max-width: 1200px) {
+  .dw-review.dw-noleft, .dw-review.dw-noleft.dw-nopanel { grid-template-columns: minmax(0, 1fr); }
+}
+/* Full screen: the review fills the window above the site chrome; dialogs (z-index 1050) still open over it. */
+.dw-reviewwrap { position: relative; }
+.dw-fs-exit { display: none; }
+.dw-reviewwrap.dw-fs { position: fixed; inset: 0; z-index: 1040; background: var(--bs-body-bg, #fff); padding: .5rem; display: flex; flex-direction: column; }
+.dw-reviewwrap.dw-fs > .dw-review { flex: 1; height: auto; min-height: 0; }
+.dw-reviewwrap.dw-fs .dw-fs-exit { display: block; position: absolute; top: .5rem; right: .5rem; z-index: 1045; }
+.dw-reviewwrap.dw-fs .dw-review-top { padding-right: 11rem; }
+.dw-reviewwrap.dw-fs .dw-itempanel { padding-top: 2.4rem; }
+body.dw-fs-lock { overflow: hidden; }
 .dw-left, .dw-itempanel { overflow: auto; }
 .dw-left { display: flex; flex-direction: column; border: 1px solid var(--dw-line); border-radius: .4rem; background: #fff; }
 .dw-filters { padding: .6rem; border-bottom: 1px solid var(--dw-line); display: flex; flex-direction: column; gap: .4rem; background: var(--dw-panel); }
