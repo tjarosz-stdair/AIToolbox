@@ -48,9 +48,15 @@ export async function render(container, ctx) {
     panel: h("div", { class: "dw-itempanel" })
   };
   els.notice = h("div", { class: "dw-truncation" });
-  const left = h("div", { class: "dw-left" }, els.filters, els.tree);
+  // Each side pane has a header button that collapses it to a thin rail; the rail's button brings it back.
+  const paneHead = (text, name, arrow) => h("div", { class: "dw-panehead" }, h("span", {}, text),
+    h("button", { class: "btn btn-sm btn-outline-secondary py-0", type: "button", dataset: { [`collapse${name}`]: "" }, title: `Hide the ${text.toLowerCase()} pane to give the drawing more room`, "aria-label": `Hide ${text}`, onclick: () => togglePane(name === "Left" ? "left" : "panel") }, arrow));
+  const paneRail = (text, name, arrow) => h("button", { class: "dw-rail", type: "button", dataset: { [`expand${name}`]: "" }, title: `Show the ${text.toLowerCase()} pane`, "aria-label": `Show ${text}`, onclick: () => togglePane(name === "Left" ? "left" : "panel") },
+    h("span", { class: "dw-rail-arrow" }, arrow), h("span", { class: "dw-rail-text" }, text));
+  const left = h("div", { class: "dw-left" }, paneRail("Items", "Left", "▶"), paneHead("Items", "Left", "◀"), els.filters, els.tree);
   const center = h("div", { class: "dw-center" }, els.top, els.stage);
-  els.review = h("div", { class: "dw-review" }, left, center, els.panel);
+  const right = h("div", { class: "dw-right" }, paneRail("Details", "Panel", "◀"), paneHead("Details", "Panel", "▶"), els.panel);
+  els.review = h("div", { class: "dw-review" }, left, center, right);
   els.wrap = h("div", { class: "dw-reviewwrap" }, els.notice, els.review);
   container.append(els.wrap);
 
@@ -63,11 +69,14 @@ export async function render(container, ctx) {
   st.fullScreen = false;
   const exitFs = h("button", { class: "dw-fs-exit btn btn-dark btn-sm", type: "button", title: "Exit full screen (Esc)", dataset: { exitFullScreen: "" }, onclick: () => setFullScreen(false) }, "✕ Exit full screen");
   els.wrap.append(exitFs);
+  applyLayout(); // pane choices remembered from last time
 
   function applyLayout() {
     els.wrap.classList.toggle("dw-fs", st.fullScreen);
     els.review.classList.toggle("dw-noleft", st.hideLeft);
     els.review.classList.toggle("dw-nopanel", st.hidePanel);
+    els.review.querySelector(".dw-left").classList.toggle("dw-collapsed", st.hideLeft);
+    els.review.querySelector(".dw-right").classList.toggle("dw-collapsed", st.hidePanel);
     document.body.classList.toggle("dw-fs-lock", st.fullScreen);
     // The viewer's resize observer redraws at the new size and keeps the person's zoom and position.
   }
@@ -76,7 +85,7 @@ export async function render(container, ctx) {
   function togglePane(name) {
     if (name === "left") { st.hideLeft = !st.hideLeft; writePane("left", st.hideLeft); }
     else { st.hidePanel = !st.hidePanel; writePane("panel", st.hidePanel); }
-    applyLayout(); paintTop();
+    applyLayout();
   }
 
   st.viewer = new SheetViewer(els.stage, {
@@ -510,8 +519,6 @@ export async function render(container, ctx) {
     sheetSel.addEventListener("change", () => showSheet(sheetSel.value, { keepSelection: false }));
     const tool = (id, text, title) => h("button", { class: `btn btn-sm ${st.tool === id ? "btn-primary" : "btn-outline-secondary"}`, type: "button", title, disabled: id !== "select" && !ctx.canChange, onclick: () => setTool(st.tool === id ? "select" : id) }, text);
     els.top.append(
-      h("button", { class: `btn btn-sm ${st.hideLeft ? "btn-outline-primary" : "btn-outline-secondary"}`, type: "button", "aria-pressed": !st.hideLeft, dataset: { toggleLeft: "" },
-        title: st.hideLeft ? "Show the item tree" : "Hide the item tree to give the drawing more room", onclick: () => togglePane("left") }, st.hideLeft ? "▶ Tree" : "◀ Tree"),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: idx <= 0, title: "Previous sheet", onclick: () => showSheet(st.sheets[idx - 1].sheetId, { keepSelection: false }) }, "‹"),
       sheetSel,
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: idx < 0 || idx >= st.sheets.length - 1, title: "Next sheet", onclick: () => showSheet(st.sheets[idx + 1].sheetId, { keepSelection: false }) }, "›"),
@@ -522,8 +529,6 @@ export async function render(container, ctx) {
       st.layers?.list?.length ? layersControl() : null,
       sheet ? h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", title: "Change this sheet's number, title, kind or whether it is counted", dataset: { editSheet: "" }, onclick: () => editSheet(sheet) }, "Edit sheet…") : null,
       h("span", { class: "dw-sep" }),
-      h("button", { class: `btn btn-sm ${st.hidePanel ? "btn-outline-primary" : "btn-outline-secondary"}`, type: "button", "aria-pressed": !st.hidePanel, dataset: { togglePanel: "" },
-        title: st.hidePanel ? "Show the details panel" : "Hide the details panel to give the drawing more room", onclick: () => togglePane("panel") }, st.hidePanel ? "Details ◀" : "Details ▶"),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", dataset: { fullScreen: "" }, title: "Full screen: the drawing and panes fill the window (Esc to leave)", onclick: () => setFullScreen(!st.fullScreen) }, "⛶ Full screen"),
       h("span", { class: "dw-sep" }),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", title: "Fit page (F)", onclick: () => st.viewer.fit() }, "Fit"),

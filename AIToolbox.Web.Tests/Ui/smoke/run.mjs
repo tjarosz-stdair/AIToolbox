@@ -189,15 +189,22 @@ try {
     const visible = (sel) => s.eval(`(() => { const e = document.querySelector('${sel}'); return !!e && e.offsetParent !== null && e.getBoundingClientRect().width > 0; })()`);
     const stageWidth = () => s.eval("document.querySelector('.dw-stage').getBoundingClientRect().width");
     const before = await stageWidth();
-    await s.eval("document.querySelector('[data-toggle-left]').click()");
-    if (await visible(".dw-left")) throw new Error("The tree is still showing after it was hidden.");
+    // The buttons live in the panes themselves; a collapsed pane leaves a thin rail with an arrow.
+    if (!(await visible("[data-collapse-left]")) || await visible("[data-expand-left]")) throw new Error("The tree's own collapse button is missing, or its rail shows while the tree is open.");
+    await s.eval("document.querySelector('[data-collapse-left]').click()");
+    if (await visible(".dw-tree")) throw new Error("The tree is still showing after it was hidden.");
+    if (!(await visible("[data-expand-left]"))) throw new Error("A hidden tree left no rail to bring it back.");
+    const rail = await s.eval("document.querySelector('.dw-left').getBoundingClientRect().width");
+    if (rail > 50) throw new Error(`The collapsed tree is ${rail}px wide, not a thin rail.`);
     await s.waitFor(`document.querySelector('.dw-stage').getBoundingClientRect().width > ${before} + 100`, 4000, "the sheet to widen");
     if (await s.eval("localStorage.getItem('dw-review-hide-left')") !== "1") throw new Error("The hidden tree was not remembered.");
-    await s.eval("document.querySelector('[data-toggle-left]').click()");
-    if (!(await visible(".dw-left"))) throw new Error("The tree did not come back.");
-    await s.eval("document.querySelector('[data-toggle-panel]').click()");
+    await s.eval("document.querySelector('[data-expand-left]').click()");
+    if (!(await visible(".dw-tree"))) throw new Error("The tree did not come back.");
+    await s.eval("document.querySelector('[data-collapse-panel]').click()");
     if (await visible(".dw-itempanel")) throw new Error("The details panel is still showing after it was hidden.");
-    await s.eval("document.querySelector('[data-toggle-panel]').click()");
+    if (!(await visible("[data-expand-panel]"))) throw new Error("A hidden details panel left no rail to bring it back.");
+    await s.eval("document.querySelector('[data-expand-panel]').click()");
+    if (!(await visible(".dw-itempanel"))) throw new Error("The details panel did not come back.");
     // Full screen covers the window, shows an exit button, and Esc (with no tool active) leaves it.
     await s.eval("document.querySelector('[data-full-screen]').click()");
     await s.waitFor("document.querySelector('.dw-reviewwrap').classList.contains('dw-fs')", 3000, "full screen");
