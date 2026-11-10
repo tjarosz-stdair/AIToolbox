@@ -10,6 +10,7 @@ import * as geo from "./geometry.js";
 import { truncationNotice } from "./paging.js";
 import { reviewSheets, outOfScopeReason } from "./sheet-scope.js";
 import { editSheetDialog } from "./sheet-edit.js";
+import { applyHidden, describeLayers, loadHidden, saveHidden, setLayer } from "./layers.js";
 
 const UNITS = ["EA", "LF", "SF"];
 
@@ -83,6 +84,25 @@ export async function render(container, ctx) {
     return docs.get(fileId);
   };
 
+  // PDF layers: hide the ones a person does not want to see (for example marks another tool added). Remembered by name in this browser.
+  const hiddenLayers = loadHidden();
+  const useLayersOf = async (doc, fileId) => {
+    if (st.layers?.fileId === fileId) return;
+    let config = null;
+    try { config = await doc.getOptionalContentConfig(); } catch { config = null; }
+    const list = config ? applyHidden(config, hiddenLayers) : [];
+    st.layers = { fileId, config, list };
+    st.viewer.setOptionalContent(list.length ? config : null);
+    paintTop();
+  };
+
+  const toggleLayer = (layer, visible) => {
+    st.layers.list = setLayer(st.layers.config, hiddenLayers, layer, visible);
+    saveHidden(hiddenLayers);
+    st.viewer.setOptionalContent(st.layers.config);
+    paintTop();
+  };
+
   let shown = null;
   const showSheet = async (sheetId, { keepSelection = true } = {}) => {
     st.sheetId = sheetId;
@@ -93,6 +113,8 @@ export async function render(container, ctx) {
     if (!keepSelection) st.selectedId = null;
     try {
       const doc = await docFor(sheet.fileId);
+      if (st.sheetId !== sheetId) return;
+      await useLayersOf(doc, sheet.fileId);
       if (st.sheetId !== sheetId) return;
       const page = await doc.getPage(sheet.pageNo);
       if (st.sheetId !== sheetId) return;
@@ -409,6 +431,7 @@ export async function render(container, ctx) {
         class: `btn btn-sm ${st.showOutOfScope ? "btn-outline-primary" : "btn-outline-secondary"}`, type: "button", "aria-pressed": st.showOutOfScope, dataset: { showLeftOut: "" },
         title: "Pages left out of the takeoff are normally hidden here. Show them to look at one or to include it again.", onclick: toggleLeftOut
       }, `Left-out pages (${leftOut})`) : null,
+      st.layers?.list?.length ? layersControl() : null,
       sheet ? h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", title: "Change this sheet's number, title, kind or whether it is counted", dataset: { editSheet: "" }, onclick: () => editSheet(sheet) }, "Edit sheet…") : null,
       h("span", { class: "dw-sep" }),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", title: "Fit page (F)", onclick: () => st.viewer.fit() }, "Fit"),
@@ -428,6 +451,18 @@ export async function render(container, ctx) {
           onclick: () => { if (Array.isArray(v.polygon)) st.viewer.focusPolygon(v.polygon); }
         }, geo.viewLabel(v))) : h("span", { class: "small text-muted" }, "No views set up")) : null);
     if (st.tool !== "select") els.top.append(h("span", { class: "dw-toolhint" }, { add: "Click where the item is.", calibrate: "Click two points a known distance apart.", region: "Drag a rectangle." }[st.tool]));
+  }
+
+  function layersControl() {
+    const list = st.layers.list;
+    const hidden = list.filter((l) => !l.visible).length;
+    // The top bar is redrawn after every change, so the popover remembers whether it was open; otherwise it would close on each click.
+    return h("details", { class: "dw-layers", dataset: { layers: "" }, open: Boolean(st.layersOpen), ontoggle: (ev) => { st.layersOpen = ev.target.open; } },
+      h("summary", { class: "btn btn-sm btn-outline-secondary", title: "This drawing has layers. Hide the ones you do not want to see." }, hidden ? `Layers (${hidden} hidden)` : `Layers (${list.length})`),
+      h("div", { class: "dw-layers-pop" },
+        h("div", { class: "small text-muted mb-1" }, "Drawing layers. Hiding a layer only changes what you see here, never the file or the count."),
+        list.map((l) => h("label", { class: "form-check small d-block" },
+          h("input", { class: "form-check-input", type: "checkbox", checked: l.visible, dataset: { layerName: l.name }, onchange: (ev) => toggleLayer(l, ev.target.checked) }), ` ${l.name}`))));
   }
 
   function paintToolbarCount() {

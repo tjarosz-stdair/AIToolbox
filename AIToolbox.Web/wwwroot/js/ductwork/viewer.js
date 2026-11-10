@@ -30,6 +30,7 @@ export class SheetViewer {
     this._renderTask = null;
     this._renderTimer = null;
     this._bitmapScale = 0;
+    this._optionalContent = null;           // pdf.js optional-content config (PDF layers) the page is drawn with, or null for the file's own defaults
     this._disposed = false;
 
     this.pageCanvas = h("canvas", { class: "dw-page" });
@@ -70,6 +71,13 @@ export class SheetViewer {
     this._bitmapScale = 0;
     this._schedulePageRender(0);
     this.draw();
+  }
+
+  /** Draws the page with this layer configuration (a person's choice of which PDF layers show), and draws it again at once. */
+  setOptionalContent(config) {
+    this._optionalContent = config || null;
+    this._bitmapScale = 0;
+    this._schedulePageRender(0);
   }
 
   clearPage() {
@@ -154,7 +162,7 @@ export class SheetViewer {
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
     this._renderTask?.cancel();
-    const task = this.page.render({ canvasContext: canvas.getContext("2d"), viewport });
+    const task = this.page.render({ canvasContext: canvas.getContext("2d"), viewport, ...(this._optionalContent ? { optionalContentConfigPromise: Promise.resolve(this._optionalContent) } : {}) });
     this._renderTask = task;
     try {
       await task.promise;

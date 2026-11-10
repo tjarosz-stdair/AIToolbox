@@ -7,7 +7,7 @@ Nothing customer-derived belongs in this file; examples are described, not copie
 ## Progress (revision slices, in the order of the approved plan)
 
 - **S1 done (local):** Edit sheet dialog (title, number, kind, discipline, include in takeoff) on Review and on the Drawings tab; reason shown for every left-out sheet and a summary line; "In scope" relabelled "Include in takeoff"; Review can show left-out pages and opens one named from the Drawings tab. Section 2b is built.
-- S2 hide/show PDF markup layers on Review: not started.
+- **S2 done (local):** Review has a Layers control listing the PDF's layers (for example the added markup); a layer can be hidden, the choice is remembered by name in the browser and never changes the file or the count. A layer the file itself hides is left alone.
 - S3 duct runs (trace tool, path + length), S4 job products (P21-ready), S5 totals with waste allowance, pack rounding and acknowledgeable flags: not started. See the approved plan.
 
 ## 0. Finding that changes the picture: the coloured lines are not the designer's drawing

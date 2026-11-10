@@ -166,6 +166,25 @@ try {
     if (overlay < 100) throw new Error(`The item boxes are not drawn over the sheet (${overlay} marked pixels).`);
   });
 
+  await step("a PDF layer can be hidden on Review, and the choice is remembered", async () => {
+    // The test drawing has a thick red bar on a layer called "Added markup". Count red pixels on the sheet.
+    const red = `(() => { const c = document.querySelector('.dw-page'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) n++; return n; })()`;
+    await s.waitFor("!!document.querySelector('[data-layers]')", 8000, "the Layers control");
+    await s.waitFor(`${red} > 200`, 10000, "the layer to be drawn");
+    await s.eval("document.querySelector('[data-layers] summary').click()");
+    await s.waitFor("!!document.querySelector('[data-layer-name=\"Added markup\"]')", 4000, "the layer in the list");
+    await s.eval("document.querySelector('[data-layer-name=\"Added markup\"]').click()");
+    await s.waitFor(`${red} === 0`, 10000, "the layer to disappear from the sheet");
+    await s.waitFor("document.querySelector('[data-layers] summary')?.textContent.includes('1 hidden')", 4000, "the summary to say a layer is hidden");
+    if (!(await s.eval("document.querySelector('[data-layers]').open"))) throw new Error("The list closed itself after one click.");
+    const kept = await s.eval("localStorage.getItem('dw.hiddenLayers')");
+    if (!String(kept).includes("Added markup")) throw new Error(`The choice was not remembered: ${kept}`);
+    // Show it again so later steps see the sheet as it was.
+    await s.eval("document.querySelector('[data-layer-name=\"Added markup\"]').click()");
+    await s.waitFor(`${red} > 200`, 10000, "the layer to come back");
+    await s.eval("document.querySelector('[data-layers] summary').click()");
+  });
+
   await step("an item is found in the tree, selected, and verified from the keyboard (taking the lock on the way)", async () => {
     for (let i = 0; i < 4 && !(await s.eval("!!document.querySelector('[data-id=\"e1\"]')")); i++) await s.eval("(() => { const t = document.querySelector('.dw-twisty[aria-expanded=\"false\"]'); if (t) t.click(); })()");
     await s.waitFor("document.querySelector('[data-id=\"e1\"]')", 8000, "item e1 in the tree");

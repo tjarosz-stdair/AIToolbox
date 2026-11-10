@@ -23,10 +23,13 @@ export function makePdf(pages = 2) {
   const kids = [];
   add("PLACEHOLDER");
   const fontId = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  // One optional-content layer, "Added markup", holding a thick red bar: what another tool's lines look like to a viewer that can hide them.
+  const ocgId = add("<< /Type /OCG /Name (Added markup) >>");
+  objects[0] = `<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [${ocgId} 0 R] /D << /Order [${ocgId} 0 R] /ON [${ocgId} 0 R] >> >> >>`;
   for (let i = 1; i <= pages; i++) {
-    const content = `BT /F1 14 Tf 40 700 Td (Unit plan ${i}) Tj ET BT /F1 18 Tf 500 40 Td (M1.${i}) Tj ET 0 0 1 RG 100 100 200 150 re S`;
+    const content = `BT /F1 14 Tf 40 700 Td (Unit plan ${i}) Tj ET BT /F1 18 Tf 500 40 Td (M1.${i}) Tj ET 0 0 1 RG 100 100 200 150 re S /OC /oc1 BDC 1 0 0 rg 50 40 300 40 re f EMC`;
     const contentId = add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
-    const pageId = add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`);
+    const pageId = add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 ${fontId} 0 R >> /Properties << /oc1 ${ocgId} 0 R >> >> /Contents ${contentId} 0 R >>`);
     kids.push(`${pageId} 0 R`);
   }
 

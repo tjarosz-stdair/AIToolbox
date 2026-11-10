@@ -773,3 +773,31 @@ test("which sheets Review offers, and why a sheet is out of scope", async () => 
   assert.deepEqual(sheetChanges(all[0], { ...form, title: "Mechanical plan", kind: "Detail", inScope: false }), { title: "Mechanical plan", kind: "Detail", inScope: false });
   assert.deepEqual(sheetChanges(sheet({ title: null, discipline: null }), { ...form, title: "", discipline: "" }), {});   // empty and missing are the same
 });
+
+test("PDF layers: listed by name, hidden ones remembered by name, storage failures never break the screen", async () => {
+  const { describeLayers, applyHidden, setLayer, loadHidden, saveHidden } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/layers.js");
+  const fake = (groups) => ({ groups, getGroups: () => (Object.keys(groups).length ? groups : null), setVisibility(id, v) { this.groups[id].visible = v; } });
+
+  assert.deepEqual(describeLayers(null), []);                                                      // a PDF with no layers
+  const cfg = fake({ 33: { name: " Willowood Dryer ", visible: true }, 34: { name: "Willowood Layout 1", visible: true }, 35: { name: "", visible: false } });
+  assert.deepEqual(describeLayers(cfg.getGroups()).map((l) => [l.id, l.name, l.visible]), [["33", "Willowood Dryer", true], ["34", "Willowood Layout 1", true], ["35", "Layer 3", false]]);
+
+  // Remembered names are applied to a document by name, whatever its layer ids are.
+  const after = applyHidden(cfg, new Set(["Willowood Dryer"]));
+  assert.deepEqual(after.map((l) => l.visible), [false, true, false]);                            // the layer hidden by name is off; the one the file itself hides stays as the file has it
+  const hidden = new Set(["x"]);
+  const list = setLayer(cfg, hidden, after[1], false);
+  assert.deepEqual([...hidden].sort(), ["Willowood Layout 1", "x"]);
+  assert.equal(list[1].visible, false);
+  setLayer(cfg, hidden, after[1], true);
+  assert.equal(hidden.has("Willowood Layout 1"), false);
+
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  saveHidden(new Set(["a", "b"]), storage);
+  assert.deepEqual([...loadHidden(storage)].sort(), ["a", "b"]);
+  store.set("dw.hiddenLayers", "not json");
+  assert.deepEqual([...loadHidden(storage)], []);                                                   // damaged storage reads as nothing hidden
+  assert.deepEqual([...loadHidden({ getItem() { throw new Error("blocked"); } })], []);             // blocked storage too
+  assert.doesNotThrow(() => saveHidden(new Set(["a"]), { setItem() { throw new Error("blocked"); } }));
+});
