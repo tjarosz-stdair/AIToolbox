@@ -2,7 +2,7 @@
 // item you are looking at. A person verifies or rejects what was found, corrects it, adds what was missed, decides what to
 // do about it, and takes any of it back. Nothing a detector proposes counts as checked until a person says so.
 
-import { h, clear, field, select, badge, titleCase, toast, dialog, promptDialog, confirmDialog, pct, fmtDate, fmtQty, debounce } from "./util.js";
+import { h, clear, append as appendKids, field, select, badge, titleCase, toast, dialog, promptDialog, confirmDialog, pct, fmtDate, fmtQty, debounce } from "./util.js";
 import { SheetViewer } from "./viewer.js";
 import { openPdf } from "./pdfpages.js";
 import * as model from "./model.js";
@@ -61,6 +61,7 @@ export async function render(container, ctx) {
   container.append(els.wrap);
 
   // ---- layout: collapsible panes and full screen (the pane choices are remembered per browser)
+  const put = (el, ...kids) => appendKids(el, kids);
   const paneKey = (name) => `dw-review-hide-${name}`;
   const readPane = (name) => { try { return localStorage.getItem(paneKey(name)) === "1"; } catch { return false; } };
   const writePane = (name, on) => { try { localStorage.setItem(paneKey(name), on ? "1" : "0"); } catch { /* remembering is a convenience */ } };
@@ -496,7 +497,7 @@ export async function render(container, ctx) {
     clear(els.notice);
     const notice = truncationNotice(ctx.entityLoad);
     if (!notice) return;
-    els.notice.append(h("div", { class: "alert alert-danger", role: "alert", dataset: { truncated: ctx.entityLoad.reason } }, h("strong", {}, notice.title), " ", notice.body));
+    put(els.notice, h("div", { class: "alert alert-danger", role: "alert", dataset: { truncated: ctx.entityLoad.reason } }, h("strong", {}, notice.title), " ", notice.body));
   }
 
   function paintAll() {
@@ -518,7 +519,8 @@ export async function render(container, ctx) {
     const sheetSel = select(st.sheets.map((s) => [s.sheetId, `${s.inScope ? "" : "(left out) "}${s.sheetNumber || `Page ${s.pageNo}`}${s.title ? " – " + s.title : ""}  (${count(s)} items, ${todo(s)} to review)`]), st.sheetId, { "aria-label": "Sheet" });
     sheetSel.addEventListener("change", () => showSheet(sheetSel.value, { keepSelection: false }));
     const tool = (id, text, title) => h("button", { class: `btn btn-sm ${st.tool === id ? "btn-primary" : "btn-outline-secondary"}`, type: "button", title, disabled: id !== "select" && !ctx.canChange, onclick: () => setTool(st.tool === id ? "select" : id) }, text);
-    els.top.append(
+    // Not the DOM's own append: it would print an absent control (null) as the word "null".
+    put(els.top,
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: idx <= 0, title: "Previous sheet", onclick: () => showSheet(st.sheets[idx - 1].sheetId, { keepSelection: false }) }, "‹"),
       sheetSel,
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: idx < 0 || idx >= st.sheets.length - 1, title: "Next sheet", onclick: () => showSheet(st.sheets[idx + 1].sheetId, { keepSelection: false }) }, "›"),
@@ -548,7 +550,7 @@ export async function render(container, ctx) {
           class: "btn btn-sm btn-link p-0 small", type: "button", title: Array.isArray(v.polygon) ? "Show this view" : "This view is the whole drawing",
           onclick: () => { if (Array.isArray(v.polygon)) st.viewer.focusPolygon(v.polygon); }
         }, geo.viewLabel(v))) : h("span", { class: "small text-muted" }, "No views set up")) : null);
-    if (st.tool !== "select") els.top.append(h("span", { class: "dw-toolhint" }, { add: "Click where the item is.", trace: st.retraceId ? "Trace the run again: click along it, double-click or Enter to finish." : "Click along the duct. Double-click or Enter to finish, Backspace takes back a point.", calibrate: "Click two points a known distance apart.", region: "Drag a rectangle." }[st.tool]));
+    if (st.tool !== "select") put(els.top, h("span", { class: "dw-toolhint" }, { add: "Click where the item is.", trace: st.retraceId ? "Trace the run again: click along it, double-click or Enter to finish." : "Click along the duct. Double-click or Enter to finish, Backspace takes back a point.", calibrate: "Click two points a known distance apart.", region: "Drag a rectangle." }[st.tool]));
   }
 
   function layersControl() {
@@ -586,7 +588,7 @@ export async function render(container, ctx) {
     conf.addEventListener("change", () => { paintViewerItems(); paintTree(); });
 
     const verifiable = model.bulkVerifiable(visibleEntities(), st.filter.minConfidence ?? 0.95);
-    els.filters.append(
+    put(els.filters, 
       h("div", { class: "dw-chips" }, statusChip("Proposed", "To review", c.Proposed), statusChip("Verified", "Verified", c.Verified), statusChip("Manual", "Added", c.Manual), statusChip("Rejected", "Rejected", c.Rejected),
         h("button", {
           class: `dw-chip${st.filter.dispositions.has("TBD") ? " dw-chip-on" : ""}`, type: "button", "aria-pressed": st.filter.dispositions.has("TBD"),
@@ -612,31 +614,31 @@ export async function render(container, ctx) {
     clear(els.tree);
     const list = visibleEntities();
     const tree = model.buildTree(list, st.types);
-    if (!tree.length) { els.tree.append(h("p", { class: "text-muted small p-2" }, "Nothing matches the filters.")); return; }
+    if (!tree.length) { put(els.tree, h("p", { class: "text-muted small p-2" }, "Nothing matches the filters.")); return; }
 
     for (const bt of tree) {
       const open = st.expanded.has(bt.key);
-      els.tree.append(h("div", { class: "dw-node dw-node-bt" },
+      put(els.tree, h("div", { class: "dw-node dw-node-bt" },
         h("button", { class: "dw-twisty", type: "button", "aria-expanded": open, onclick: () => { open ? st.expanded.delete(bt.key) : st.expanded.add(bt.key); paintTree(); } }, open ? "▾" : "▸"),
         h("strong", {}, bt.label), h("span", { class: "dw-count" }, `${bt.count} · ${fmtQty(bt.quantity)}`), bt.proposed ? badge(`${bt.proposed} to review`, "warning") : null));
       if (!open) continue;
       for (const g of bt.groups) {
         const gopen = st.expanded.has(g.key);
         const allChosen = g.items.every((e) => st.selection.has(e.publicId));
-        els.tree.append(h("div", { class: "dw-node dw-node-g" },
+        put(els.tree, h("div", { class: "dw-node dw-node-g" },
           h("input", { type: "checkbox", class: "form-check-input", checked: allChosen && g.items.length > 0, "aria-label": `Choose all ${g.label}`, onchange: (ev) => { for (const e of g.items) ev.target.checked ? st.selection.add(e.publicId) : st.selection.delete(e.publicId); paintTree(); paintFilters(); } }),
           h("button", { class: "dw-twisty", type: "button", "aria-expanded": gopen, onclick: () => { gopen ? st.expanded.delete(g.key) : st.expanded.add(g.key); paintTree(); } }, gopen ? "▾" : "▸"),
           h("span", {}, g.label), h("span", { class: "dw-count" }, `${g.count}`), g.proposed ? h("span", { class: "dw-dot dw-dot-proposed", title: `${g.proposed} to review` }) : null));
         if (!gopen) continue;
         for (const e of g.items.slice(0, 400)) {
-          els.tree.append(h("div", { class: `dw-node dw-node-i${e.publicId === st.selectedId ? " dw-selected" : ""}`, role: "button", tabindex: 0, dataset: { id: e.publicId },
+          put(els.tree, h("div", { class: `dw-node dw-node-i${e.publicId === st.selectedId ? " dw-selected" : ""}`, role: "button", tabindex: 0, dataset: { id: e.publicId },
             onclick: () => selectItem(e.publicId, { focus: true }), onkeydown: (ev) => { if (ev.key === "Enter") selectItem(e.publicId, { focus: true }); } },
           h("input", { type: "checkbox", class: "form-check-input", checked: st.selection.has(e.publicId), "aria-label": "Choose item", onclick: (ev) => ev.stopPropagation(), onchange: (ev) => { ev.target.checked ? st.selection.add(e.publicId) : st.selection.delete(e.publicId); paintToolbarCount(); } }),
           h("span", { class: `dw-dot dw-dot-${model.statusKey(e)}` }), h("span", { class: "dw-itemtext" }, `${fmtQty(e.quantity)} × ${e.sheetViewRef || "?"}`), h("span", { class: "dw-count" }, pct(e.confidence)),
           e.disposition !== "Included" ? badge(titleCase(e.disposition), "light") : null));
         }
 
-        if (g.items.length > 400) els.tree.append(h("div", { class: "text-muted small ps-4" }, `…and ${g.items.length - 400} more. Narrow the filters to see them.`));
+        if (g.items.length > 400) put(els.tree, h("div", { class: "text-muted small ps-4" }, `…and ${g.items.length - 400} more. Narrow the filters to see them.`));
       }
     }
 
@@ -646,7 +648,7 @@ export async function render(container, ctx) {
   function paintPanel() {
     clear(els.panel);
     const e = selected();
-    if (!e) { els.panel.append(sheetPanel()); return; }
+    if (!e) { put(els.panel, sheetPanel()); return; }
     const can = ctx.canChange;
     const sheet = model.sheetOf(e, st.sheets);
     const typeName = st.types.find((t) => t.buildingTypeId === e.buildingTypeId)?.name;
@@ -657,10 +659,10 @@ export async function render(container, ctx) {
       const list = await ctx.run(() => ctx.api.get(`/jobs/${ctx.jobId}/entities/${e.publicId}/history`));
       clear(history);
       if (!list) return;
-      history.append(list.length ? list.slice().reverse().map((r) => h("div", { class: "dw-hist" }, h("strong", {}, r.action), ` by ${r.changedBy}, ${fmtDate(r.changedUtc)}`, r.reason ? h("div", { class: "text-muted" }, r.reason) : null)) : h("div", { class: "text-muted small" }, "No changes yet."));
+      put(history, list.length ? list.slice().reverse().map((r) => h("div", { class: "dw-hist" }, h("strong", {}, r.action), ` by ${r.changedBy}, ${fmtDate(r.changedUtc)}`, r.reason ? h("div", { class: "text-muted" }, r.reason) : null)) : h("div", { class: "text-muted small" }, "No changes yet."));
     };
 
-    els.panel.append(
+    put(els.panel, 
       h("div", { class: "dw-card dw-card-tight" },
         h("div", { class: "d-flex justify-content-between align-items-start" }, h("h2", { class: "mb-1" }, model.itemLabel(e)), badge(e.reviewStatus, { Verified: "success", Rejected: "secondary", Manual: "primary" }[e.reviewStatus] || "warning")),
         h("div", { class: "text-muted small" }, `${fmtQty(e.quantity)} ${e.unit} · ${typeName || "no building type"} · ${sheet?.sheetNumber || e.sheetViewRef || "no sheet"}`),
@@ -698,7 +700,7 @@ export async function render(container, ctx) {
     const items = model.entitiesForSheet(st.entities, sheet);
     const c = model.counts(items);
     const why = outOfScopeReason(sheet);
-    wrap.append(h("h2", {}, sheet.sheetNumber || `Page ${sheet.pageNo}`), h("div", { class: "text-muted small" }, sheet.title || ""),
+    put(wrap, h("h2", {}, sheet.sheetNumber || `Page ${sheet.pageNo}`), h("div", { class: "text-muted small" }, sheet.title || ""),
       why ? h("div", { class: "alert alert-secondary py-1 px-2 small mt-2", dataset: { leftOut: "" } }, `Left out of the takeoff: ${why}. Its items are not counted. Use Edit sheet to include it.`) : null,
       h("button", { class: "btn btn-outline-secondary btn-sm mt-1", type: "button", onclick: () => editSheet(sheet) }, "Edit sheet…"),
       h("p", { class: "mt-2 mb-1" }, `${c.total} items: ${c.Proposed} to review, ${c.Verified} verified, ${c.Manual} added, ${c.Rejected} rejected.`),

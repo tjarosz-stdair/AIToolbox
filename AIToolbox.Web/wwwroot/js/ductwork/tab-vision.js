@@ -2,7 +2,7 @@
 // hosted model. The approval names the sheets, the model and where it runs, expires, and is used by one run. Nothing is
 // ever sent without it, and everything that was sent is listed here as counts, never the images themselves.
 
-import { h, clear, field, select, badge, titleCase, fmtDate, promptDialog, toast } from "./util.js";
+import { h, clear, append as appendKids, field, select, badge, titleCase, fmtDate, promptDialog, toast } from "./util.js";
 
 export async function render(container, ctx) {
   const paint = async () => {
@@ -12,11 +12,11 @@ export async function render(container, ctx) {
     ]);
     clear(container);
     if (!policy) { container.append(h("div", { class: "alert alert-danger" }, "Hosted vision settings could not be loaded.")); return; }
-    container.append(
+    appendKids(container, [].concat(
       intro(policy),
       policy.enabled ? requestCard(ctx, policy, sheets, paint) : null,
       approvalsCard(ctx, approvals || [], paint),
-      logCard(log || []));
+      logCard(log || [])));
   };
 
   await paint();

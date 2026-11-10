@@ -185,6 +185,11 @@ try {
     await s.eval("document.querySelector('[data-layers] summary').click()");
   });
 
+  await step("no control that is absent leaves the word null on the Review tab", async () => {
+    const text = await s.eval("(document.querySelector('.dw-review-top').textContent + ' | ' + document.querySelector('.dw-itempanel').textContent + ' | ' + document.querySelector('.dw-left').textContent)");
+    if (/\bnull\b/.test(text)) throw new Error(`The page shows the word null: ${text.slice(0, 300)}`);
+  });
+
   await step("the tree and details panes collapse, and full screen can be left with the button or Esc", async () => {
     const visible = (sel) => s.eval(`(() => { const e = document.querySelector('${sel}'); return !!e && e.offsetParent !== null && e.getBoundingClientRect().width > 0; })()`);
     const stageWidth = () => s.eval("document.querySelector('.dw-stage').getBoundingClientRect().width");

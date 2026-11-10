@@ -3,7 +3,7 @@
 // exactly what it would change), by writing a new one, by correcting the item yourself, or by waiving the question with a
 // reason. A rule changes a count only once a person has approved it, and every change can be taken back.
 
-import { h, clear, field, select, badge, titleCase, toast, dialog, confirmDialog, promptDialog, fmtDate } from "./util.js";
+import { h, clear, append as appendKids, field, select, badge, titleCase, toast, dialog, confirmDialog, promptDialog, fmtDate } from "./util.js";
 
 const SCOPES = [["Job", "This job"], ["BuildingType", "One building type"], ["Sheet", "One sheet"], ["Instance", "Every job (needs a Job Manager)"]];
 
@@ -140,12 +140,12 @@ async function renderPreview(ctx, host, fetcher) {
   const p = await ctx.run(fetcher);
   clear(host);
   if (!p) return;
-  host.append(
+  appendKids(host, [].concat(
     h("div", { class: "mb-1" }, h("strong", {}, `${p.changes.length} item(s) would change`), p.skipped.length ? `, ${p.skipped.length} left alone` : "", p.conflicts.length ? `, ${p.conflicts.length} in conflict` : ""),
     p.changes.length ? h("table", { class: "table table-sm" }, h("tbody", {}, p.changes.slice(0, 25).map((c) => h("tr", {}, h("td", {}, c.item), h("td", { class: "text-muted small" }, c.change))))) : null,
     p.changes.length > 25 ? h("div", { class: "small text-muted" }, `…and ${p.changes.length - 25} more.`) : null,
     p.skipped.length ? h("details", { class: "small mt-1" }, h("summary", {}, "Left alone"), p.skipped.slice(0, 20).map((s) => h("div", {}, `${s.item}: ${s.reason}`))) : null,
-    p.conflicts.length ? h("div", { class: "small text-danger mt-1" }, `${p.conflicts.length} item(s) are decided differently by another rule of the same strength. Applying will raise a question about each.`) : null);
+    p.conflicts.length ? h("div", { class: "small text-danger mt-1" }, `${p.conflicts.length} item(s) are decided differently by another rule of the same strength. Applying will raise a question about each.`) : null));
 }
 
 function previewDialog(ctx, rule) {
