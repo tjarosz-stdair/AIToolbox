@@ -66,6 +66,8 @@ Wanted:
 - not offered for building-type view assignment on the Setup tab.
 A person can switch it back on at any time, including for a duplicate.
 
+**Found on the second job (an 8-file set):** four of the files were electrical sheets (their numbers begin with E, discipline read as Electrical), and they arrived with In scope off. That is the rule working as designed, but nothing on the screen said so, and it looked like a fault of the later uploads. Add a visible **reason** to every out-of-scope sheet ("Electrical sheet", "Same content as sheet X"), a count line on the Drawings tab ("4 of 8 pages are out of scope: 4 electrical"), and a one-click "include anyway". Whether mixed-discipline sets should default electrical pages out at all is a question for the end user (they may want a one-line setting).
+
 Design point to settle with the end user: because out-of-scope sheets are hidden from Review, putting the checkbox only "raw on the Review tab" would hide the sheet the moment it is switched off, leaving no way to switch it back on from there. Options: (a) the modal on Review, with a confirm that the sheet will disappear from the list, and a "show out-of-scope sheets" toggle in the sheet picker; (b) keep the checkbox on the Drawings tab only and put it in the modal too. Recommendation: (a) plus the modal. Also consider a clearer label than "In scope" (for example "Include in takeoff") with a tooltip giving the above.
 
 ## 3. Smaller revisions already known
