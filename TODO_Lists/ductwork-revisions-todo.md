@@ -1,0 +1,63 @@
+# Ductwork takeoff: revisions to decide with the end user
+
+Status: **nothing here is built.** These came out of the first real job (Willowood, sheet M1.5). The plan is to review them with the estimator who will use the tool, then build what they confirm.
+
+Nothing customer-derived belongs in this file; examples are described, not copied.
+
+## 0. Finding that changes the picture: the coloured lines are not the designer's drawing
+
+On the Willowood M1.5 PDF:
+
+- The untouched page (p1) has one producer (PDFium), no optional-content layers and no coloured duct lines.
+- The M1.5 page was rewritten afterwards by a JavaScript PDF library (pdf-lib) and carries **two added layers**, named after the building ("... Dryer" and "... Layout 1").
+- **All** the purple strokes (7), **all** the pink strokes (5), the green thin outlines and the **38 cyan filled squares** live only in those two layers. There are none outside them.
+- The legend page was produced by a different, programmatic generator (a canvas library), not by a drafting tool.
+
+So the pink/purple lines, the squares and the legend are an earlier tool's markup of the drawing, not part of the engineer's drawing. (The legend's own swatches use the same cyan as the squares; they only look green in the viewer's rendering.)
+
+Consequences:
+
+1. The legend totals matching our measured lengths to 0.01 ft proves the markup and its legend agree with each other. It does **not** prove either is right about the real building. The legend is a *reference output of another tool*, not human-verified truth.
+2. We cannot rely on those layers existing. A real job will usually arrive as the engineer's plain PDF, with none of the coloured lines. The measurement has to work from the drawing itself, or have a person trace the runs.
+3. When the layers *are* present they are useful: a cheap, exact source of candidate runs, and a way to compare our own measurement against another tool's.
+
+## 1. Questions for the end user
+
+1. Where do duct lengths come from on a normal job: drawn on the plan, traced by hand on a plan-viewer, or inferred from the layout? Is it ever a plain PDF with no markup?
+2. Who made the coloured markup and legend on the sample set? Is it a process they trust, and do they want us to read it, ignore it, or compare against it?
+3. Do the cyan squares mean anything to an estimator (run end, connection point, take-off point)? We do not know.
+4. Do colours mean the same thing across designers and jobs? On the sample, colour does **not** identify duct type: the same colour covers a 7in flex run and a 4in dryer duct, and another colour covers 4in flex and 6in exhaust pipe.
+5. The sample legend says 2 of one 12x24 return grille where the worksheet says 1, and lists "4x10x7 SA 7 EA" against the worksheet's "4x10x7 Boot 6 EA". Which is right? (Check against the drawing by eye.)
+6. Flexible duct is sold in about 25 ft bags. Do they want only the length, or length plus a labelled "about N bags" figure? The tool's principle is counts without waste allowance or order quantity, so any rounding must be clearly informational.
+7. Per run or per total? Recommendation: a list of individual runs (each can be checked, rejected or corrected, like any other item), with totals by type and by building type.
+8. Which other things does the estimator count that we do not? The sample legend lists roof jacks, a roof cap, a dryer box and duct-board take-offs, and the detector counts none of them.
+
+## 2. Proposed changes (pending answers above)
+
+Ordered by the dependency, not by priority; priority is for the user to set.
+
+A. **Duct runs as measurable items (the main slice).**
+   - A run is a polyline with a length, a size/type and an owning view.
+   - Length is the path length in points / 72 x view scale ratio / 12 (feet). The scale must be confirmed by a person for the view; never assumed. (On the sample the scale was 1:48; the measured runs reproduced the legend exactly.)
+   - Needs an additive path-geometry field on the item contract and an additive DB column (production rule: additive only).
+   - Review UI: runs must be clickable and highlighted as a line, not a box; each shows its length; editable.
+   - Source of runs, in order of value: (i) trace by a person in the viewer (always possible); (ii) read from added markup layers when present (exact, cheap); (iii) detect from the engineer's plain drawing (hard, needs evidence from real jobs before any promise).
+B. **Run type/size classification.** From what the run connects to (a boot of known size, an exhaust fan, a dryer box) and from nearby labels. Colour must not be used as the key. A person confirms the mapping once per building type.
+C. **Totals and bags.** Totals per type per building type, multiplied by the building-type multiplier like other counts. Optional labelled bag conversion per question 1.6.
+D. **Evaluation for lengths.** Needs gold set made by a person, not by the other tool's legend. Legend totals may be used as a cross-check only, clearly labelled as another tool's output.
+E. **Items the detector does not count** (question 1.8): roof jacks, roof cap, dryer box, duct-board take-offs. Family D (symbols/air devices) work, after the user lists what matters.
+F. **Legend / worksheet discrepancy** (question 1.5): confirm by eye; if the detector is wrong, add the case to the development gold set.
+G. **Markup layers as a data source.** Optional-content layers and their names are readable and free. Decide whether the sheet reader should record "this sheet has added markup layers (names)" so a person is told, and the duplicates of its geometry are not counted as drawing content.
+
+## 3. Smaller revisions already known
+
+- Upgrade browser-recorded placeholder pages in place (today a job that already holds them keeps them; a new job is the workaround).
+- Sheet-reader weaknesses: a notes sheet's title taken from a detail; legend titled "1 of 1"; a stray calc-line view on the M0.1-type sheet.
+- Silent limits still present: audit log (5,000), jobs list (500/200); per-sheet Review fallback past 50,000 items.
+- Worker health alerting and per-task caps.
+- Calibration loader (scale per view) once measurement exists.
+
+## 4. Not to be touched meanwhile
+
+- The Lex plan set stays the untouched holdout: never used for gold, evaluation or tuning.
+- Sample drawings stay outside the repo (`ductwork-eval` folder and the sample-jobs folder).
