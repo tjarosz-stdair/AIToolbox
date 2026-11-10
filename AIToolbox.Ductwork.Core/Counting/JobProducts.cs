@@ -88,8 +88,11 @@ public sealed class JobProductRepository
     public async Task<IReadOnlyList<JobProductRecord>> ListByJobAsync(long jobId, CancellationToken cancellationToken = default)
     {
         await using var connection = await _open(cancellationToken);
-        return await ReadAsync(connection, null, "WHERE p.JobId = @j ORDER BY p.Name", cancellationToken, ("@j", jobId));
+        return await ListAsync(connection, null, jobId, cancellationToken);
     }
+
+    internal static async Task<IReadOnlyList<JobProductRecord>> ListAsync(SqlConnection connection, SqlTransaction? tx, long jobId, CancellationToken cancellationToken) =>
+        await ReadAsync(connection, tx, "WHERE p.JobId = @j ORDER BY p.Name", cancellationToken, ("@j", jobId));
 
     public async Task<JobProductRecord?> GetAsync(long productId, CancellationToken cancellationToken = default)
     {

@@ -120,6 +120,11 @@ public sealed class LeastPrivilegeTests(SqlFixture db) : IClassFixture<SqlFixtur
         var chosen = await review.EditAsync(items[0].EntityId, new EntityEdit { PacksOverride = 3, PackFlagAck = "orange:3" }, (await review.GetAsync(items[0].EntityId))!.Revision, null, token, Ctx(Editor));
         Assert.Equal((3, "orange:3", product.ProductId), (chosen.PacksOverride, chosen.PackFlagAck, chosen.JobProductId));
         Assert.Equal(2, (await products.GetAsync(product.ProductId))!.ItemCount);
+        var countSettings = new CountSettingsRepository(Restricted);
+        await countSettings.SetDefaultsAsync(job.JobId, 10, 20, token, Ctx(Editor));
+        await countSettings.SetLineWasteAsync(job.JobId, "|||boot|4x10x7||||ea|" + product.ProductId, 5, token, Ctx(Editor));
+        Assert.Equal(5m, (await countSettings.GetAsync(job.JobId)).LineWastePercent.Values.Single());
+        Assert.Equal(10m, (await new CountSheetRepository(Restricted).BuildAsync(job.JobId)).Settings.DefaultWastePercent);
 
         // What the status page and the live progress read.
         var status = new StatusRepository(Restricted);

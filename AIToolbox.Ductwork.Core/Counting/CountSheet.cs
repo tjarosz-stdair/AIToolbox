@@ -39,6 +39,13 @@ public sealed record CountLine
     public int VerifiedCount { get; init; }
     public int ProposedCount { get; init; }
     public int StaleCount { get; init; }
+
+    /// <summary>The product the items on this line are bought as, when they have been mapped to one.</summary>
+    public long? ProductId { get; init; }
+    /// <summary>The traced runs on this line (each with its own length), and the part of the quantity that is not a traced run.</summary>
+    public IReadOnlyList<RunDetail> Runs { get; init; } = [];
+    public decimal NonRunQuantity { get; init; }
+    public IReadOnlyList<Guid> EntityIds { get; init; } = [];
 }
 
 public sealed record CountBlock
@@ -73,7 +80,31 @@ public sealed record TotalLine
     public bool IsComplete => Total is not null;
     public IReadOnlyList<string> PendingBuildingTypes { get; init; } = [];
     public int ProposedCount { get; init; }
+
+    // ---- informational: the allowance and packs shown beside the count. They never change Total.
+
+    /// <summary>Names this line so a waste allowance set on it follows it.</summary>
+    public string LineKey { get; init; } = "";
+    public long? ProductId { get; init; }
+    public string? ProductName { get; init; }
+    public decimal? PackQuantity { get; init; }
+    public QuantityUnit? PackUnit { get; init; }
+    /// <summary>The allowance in force for this line: its own if one was set, otherwise the job's default.</summary>
+    public decimal WastePercent { get; init; }
+    public bool WasteIsDefault { get; init; } = true;
+    /// <summary>The total plus the allowance. Null while the total is to be determined.</summary>
+    public decimal? CountedWithAllowance { get; init; }
+    /// <summary>Packs for the whole line (null with no product, or while the total is to be determined). Runs are rounded one by one; everything else once for the line.</summary>
+    public int? Packs { get; init; }
+    public IReadOnlyList<RunPlan> Runs { get; init; } = [];
+    /// <summary>Flags on this line's runs that nobody has acknowledged yet.</summary>
+    public int UnacknowledgedFlags { get; init; }
+    /// <summary>The items on this line, so a product can be chosen for all of them at once. Null when there are too many to change in one request.</summary>
+    public IReadOnlyList<Guid>? EntityIds { get; init; }
 }
+
+/// <summary>The settings the count sheet was drawn with, so the screen can show and change them.</summary>
+public sealed record CountSheetSettings(decimal DefaultWastePercent, decimal LeftoverFlagPercent);
 
 /// <summary>Items that cannot be added up yet, listed so they stay visible instead of vanishing from the totals.</summary>
 public sealed record OpenItem(string BuildingType, string Type, string? Tag, string? Size, decimal Quantity, QuantityUnit Unit, Disposition Disposition, string Reason);
@@ -85,6 +116,7 @@ public sealed record CountSheet
     public required IReadOnlyList<TotalLine> Totals { get; init; }
     public required IReadOnlyList<OpenItem> OpenItems { get; init; }
     public IReadOnlyList<string> UnconfirmedBuildingTypes { get; init; } = [];
+    public CountSheetSettings Settings { get; init; } = new(0m, CountSettings.StandardLeftoverFlagPercent);
 
     /// <summary>Questions nobody has answered yet. The sheet is not final while any is open, because the answer could change a count.</summary>
     public IReadOnlyList<OpenFinding> OpenFindings { get; init; } = [];
@@ -115,8 +147,12 @@ public static class CountSheetBuilder
 {
     public const string UnassignedName = "Not assigned to a building type";
 
-    public static CountSheet Build(long jobId, IReadOnlyList<BuildingTypeRecord> buildingTypes, IReadOnlyList<EntityRecord> entities)
+    /// <summary>The most items a whole line may have for a product to be chosen for all of them in one request.</summary>
+    public const int MaxMappable = 5000;
+
+    public static CountSheet Build(long jobId, IReadOnlyList<BuildingTypeRecord> buildingTypes, IReadOnlyList<EntityRecord> entities, CountContext? context = null)
     {
+        context ??= CountContext.Empty;
         var types = buildingTypes.ToDictionary(b => b.BuildingTypeId);
         var blocks = new List<CountBlock>();
         var open = new List<OpenItem>();
@@ -173,9 +209,10 @@ public static class CountSheetBuilder
         {
             JobId = jobId,
             Blocks = blocks,
-            Totals = BuildTotals(blocks),
+            Totals = BuildTotals(blocks, context),
             OpenItems = open,
-            UnconfirmedBuildingTypes = unconfirmed
+            UnconfirmedBuildingTypes = unconfirmed,
+            Settings = new CountSheetSettings(context.Settings.DefaultWastePercent, context.Settings.LeftoverFlagPercent)
         };
     }
 
@@ -183,7 +220,7 @@ public static class CountSheetBuilder
     {
         return items
             .GroupBy(e => new LineKey(Norm(e.Category), Norm(e.Tag), e.Type.Trim().ToLowerInvariant(), Norm(e.Size), Norm(e.Manufacturer), Norm(e.Model),
-                Norm(e.CustomerPartCode), e.Unit, e.Disposition))
+                Norm(e.CustomerPartCode), e.Unit, e.Disposition, e.JobProductId))
             .Select(g =>
             {
                 var first = g.First();
@@ -211,7 +248,11 @@ public static class CountSheetBuilder
                     EntityCount = g.Count(),
                     VerifiedCount = g.Count(e => e.ReviewStatus is ReviewStatus.Verified or ReviewStatus.Manual),
                     ProposedCount = g.Count(e => e.ReviewStatus == ReviewStatus.Proposed),
-                    StaleCount = g.Count(e => e.IsStale)
+                    StaleCount = g.Count(e => e.IsStale),
+                    ProductId = first.JobProductId,
+                    Runs = g.Where(e => e.PathJson is not null).Select(e => new RunDetail(e.PublicId, e.Revision, e.Quantity, e.PacksOverride, e.PackFlagAck)).ToList(),
+                    NonRunQuantity = g.Where(e => e.PathJson is null).Sum(e => e.Quantity),
+                    EntityIds = g.Select(e => e.PublicId).ToList()
                 };
             })
             .OrderBy(l => l.Category, StringComparer.OrdinalIgnoreCase)
@@ -228,20 +269,52 @@ public static class CountSheetBuilder
             ? (ExtendedState.Known, perBuilding * m)
             : (ExtendedState.MultiplierUnconfirmed, null);
 
-    private static List<TotalLine> BuildTotals(List<CountBlock> blocks)
+    private static List<TotalLine> BuildTotals(List<CountBlock> blocks, CountContext context)
     {
         var rows = blocks.SelectMany(b => b.Lines.Where(l => l.Disposition == Disposition.Included).Select(l => (Block: b, Line: l)));
 
         return rows
             .GroupBy(r => new LineKey(Norm(r.Line.Category), Norm(r.Line.Tag), r.Line.Type.Trim().ToLowerInvariant(), Norm(r.Line.Size), Norm(r.Line.Manufacturer),
-                Norm(r.Line.Model), Norm(r.Line.CustomerPartCode), r.Line.Unit, Disposition.Included))
+                Norm(r.Line.Model), Norm(r.Line.CustomerPartCode), r.Line.Unit, Disposition.Included, r.Line.ProductId))
             .Select(g =>
             {
                 var first = g.First().Line;
                 var pending = g.Where(x => x.Line.State != ExtendedState.Known).Select(x => x.Block.Name).Distinct().Order().ToList();
                 var known = g.Where(x => x.Line.State == ExtendedState.Known).Sum(x => x.Line.ExtendedQuantity!.Value);
+                decimal? total = pending.Count == 0 ? known : null;
+
+                // The allowance and packs: shown beside the count, never added to it.
+                var key = CountLineKey.Of(first.Category, first.Tag, first.Type, first.Size, first.Manufacturer, first.Model, first.CustomerPartCode, first.Unit.ToString(), first.ProductId);
+                var waste = context.Settings.WasteFor(key);
+                JobProductRecord? product = first.ProductId is { } pid && context.Products.TryGetValue(pid, out var found) ? found : null;
+                var runs = new List<RunPlan>();
+                decimal otherKnown = 0;
+                foreach (var x in g)
+                {
+                    int? multiplier = x.Line.State == ExtendedState.Known ? x.Line.Multiplier : null;
+                    if (product is not null)
+                        foreach (var run in x.Line.Runs)
+                            runs.Add(PackPlanner.PlanRun(run, x.Block.Name, multiplier, waste, product.PackQuantity, context.Settings.LeftoverFlagPercent));
+                    if (multiplier is { } m) otherKnown += x.Line.NonRunQuantity * m;
+                }
+
+                int? packs = product is not null && total is not null ? runs.Sum(r => r.PacksTotal ?? 0) + PackPlanner.PacksFor(otherKnown, waste, product.PackQuantity) : null;
+                var ids = g.SelectMany(x => x.Line.EntityIds).ToList();
+
                 return new TotalLine
                 {
+                    LineKey = key,
+                    ProductId = first.ProductId,
+                    ProductName = product?.Name,
+                    PackQuantity = product?.PackQuantity,
+                    PackUnit = product?.PackUnit,
+                    WastePercent = waste,
+                    WasteIsDefault = !context.Settings.HasOwnWaste(key),
+                    CountedWithAllowance = total is null ? null : Math.Round(total.Value * (1m + waste / 100m), 4, MidpointRounding.AwayFromZero),
+                    Packs = packs,
+                    Runs = runs,
+                    UnacknowledgedFlags = runs.Count(r => r.Flag != PackFlag.None && !r.Acknowledged),
+                    EntityIds = ids.Count <= MaxMappable ? ids : null,
                     Category = first.Category,
                     Tag = first.Tag,
                     Type = first.Type,
@@ -251,7 +324,7 @@ public static class CountSheetBuilder
                     CustomerPartCode = first.CustomerPartCode,
                     Unit = first.Unit,
                     KnownPart = known,
-                    Total = pending.Count == 0 ? known : null,
+                    Total = total,
                     PendingBuildingTypes = pending,
                     ProposedCount = g.Sum(x => x.Line.ProposedCount)
                 };
@@ -266,7 +339,7 @@ public static class CountSheetBuilder
 
     private static string Norm(string? value) => (value ?? string.Empty).Trim().ToLowerInvariant();
 
-    private readonly record struct LineKey(string Category, string Tag, string Type, string Size, string Manufacturer, string Model, string PartCode, QuantityUnit Unit, Disposition Disposition);
+    private readonly record struct LineKey(string Category, string Tag, string Type, string Size, string Manufacturer, string Model, string PartCode, QuantityUnit Unit, Disposition Disposition, long? ProductId);
 }
 
 public sealed class CountSheetRepository
@@ -294,8 +367,10 @@ public sealed class CountSheetRepository
         var types = await BuildingTypeRepository.ListAsync(connection, tx, jobId, cancellationToken);
         var entities = await EntityRepository.ListAsync(connection, tx, jobId, new EntityFilter(), cancellationToken);
         var findings = await FindingRepository.ListOpenAsync(connection, tx, jobId, cancellationToken);
+        var products = await JobProductRepository.ListAsync(connection, tx, jobId, cancellationToken);
+        var settings = await CountSettingsRepository.ReadAsync(connection, tx, jobId, cancellationToken);
         await tx.CommitAsync(cancellationToken);
-        return CountSheetBuilder.Build(jobId, types, entities) with
+        return CountSheetBuilder.Build(jobId, types, entities, new CountContext(products.ToDictionary(p => p.ProductId), settings)) with
         {
             OpenFindings = findings.Select(f => new OpenFinding(f.PublicId, f.Kind, f.Question, f.Item)).ToList()
         };

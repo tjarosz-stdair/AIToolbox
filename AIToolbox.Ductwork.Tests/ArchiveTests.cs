@@ -105,6 +105,9 @@ public sealed class ArchiveTests(SqlFixture db) : IClassFixture<SqlFixture>, IDi
         var product = await db.ScalarAsync<long>(
             "INSERT INTO ductwork.JobProduct (JobId, ItemCode, Name, NameNormalized, PackQuantity, PackUnit, CreatedBy) OUTPUT inserted.ProductId VALUES (@j, N'FD7-25', N'7in flex, 25 ft bag', N'7in flex, 25 ft bag', 25, 'LF', 'tests');", j);
         await db.ExecAsync("UPDATE ductwork.Entity SET JobProductId = @p WHERE EntityId = @e;", ("@p", product), ("@e", firstEntity));
+        // The job's count settings (a default allowance and one line's own) are the job's data too.
+        await db.ExecAsync("INSERT INTO ductwork.JobCountSetting (JobId, DefaultWastePercent, LeftoverFlagPercent, UpdatedBy) VALUES (@j, 7.5, 20, 'tests');", j);
+        await db.ExecAsync("INSERT INTO ductwork.TotalLineSetting (JobId, LineKey, WastePercent, UpdatedBy) VALUES (@j, N'|||flex duct|7in||||lf|1', 12, 'tests');", j);
         await db.ExecAsync("INSERT INTO ductwork.RuleApplication (JobId, RuleId, EntityId, EntityRevisionNo, BatchId, Change, AppliedBy) VALUES (@j, @r, @e, 1, NEWID(), 'size', 'tests');", j, ("@r", rule), ("@e", firstEntity));
 
         await new EditLockService(db.ConnectionString).ReleaseAsync(token, Ctx(Editor));

@@ -34,6 +34,29 @@ internal static class ReportText
         return string.Join("; ", notes);
     }
 
+    // ---- the informational columns beside the totals (allowance, product, packs). Blank when there is nothing to say, TBD while the total itself is.
+
+    public static string Waste(TotalLine t) => t.WastePercent == 0 ? "" : $"{t.WastePercent.ToString("0.##", CultureInfo.InvariantCulture)}%";
+
+    public static string WithAllowance(TotalLine t) => t.WastePercent == 0 ? "" : t.CountedWithAllowance is { } w ? Qty(w) : "TBD";
+
+    public static string Product(TotalLine t) => t.ProductName is null ? "" : $"{t.ProductName}";
+
+    public static string Packs(TotalLine t) => t.ProductName is null ? "" : t.Packs is { } p ? p.ToString(CultureInfo.InvariantCulture) : "TBD";
+
+    public static string FlagText(RunPlan r) => r.Flag switch
+    {
+        PackFlag.Short => $"Short: {r.Packs} pack(s) do not cover {Qty(r.Required)}",
+        PackFlag.Leftover => $"{r.LeftoverPercent.ToString("0.#", CultureInfo.InvariantCulture)}% of what is bought is left over",
+        _ => ""
+    };
+
+    public static string FlagStatus(RunPlan r) => r.Flag == PackFlag.None ? "" : r.Acknowledged ? "Accepted" : "Needs a look";
+
+    /// <summary>The runs worth a second look, with the line they belong to. Empty when every run's packs are fine.</summary>
+    public static IEnumerable<(TotalLine Line, RunPlan Run)> FlaggedRuns(ReportModel model) =>
+        model.Sheet.Totals.SelectMany(t => t.Runs.Where(r => r.Flag != PackFlag.None).Select(r => (t, r)));
+
     public static string Total(TotalLine total) => total.IsComplete ? Qty(total.Total!.Value) : $"TBD (at least {Qty(total.KnownPart)})";
 
     public static string Multiplier(CountBlock block) =>
@@ -141,7 +164,7 @@ public sealed class ExcelReportRenderer : IReportRenderer
         foreach (var (step, hours) in model.Metrics.ActiveHoursByStep.OrderBy(s => s.Key)) Row($"  {step} (hours)", hours.ToString("0.00", CultureInfo.InvariantCulture));
         if (j.BaselineManualHours is { } baseline) Row("Estimated manual time (hours)", baseline.ToString("0.##", CultureInfo.InvariantCulture));
         r++;
-        T(sheet.Cell(r, 1), "This tool counts what is on the drawings. It produces no quote, pricing, waste allowance or order quantity.");
+        T(sheet.Cell(r, 1), "This tool counts what is on the drawings. Counted quantities are never changed by anything below. The waste allowance, packs and flags shown beside the job totals are estimates from this job's own settings, for information. It produces no quote or pricing.");
         sheet.Cell(r, 1).Style.Font.Italic = true;
         sheet.Column(1).Width = 34;
         sheet.Column(2).Width = 70;
@@ -187,7 +210,8 @@ public sealed class ExcelReportRenderer : IReportRenderer
 
     private static void Totals(IXLWorksheet sheet, ReportModel model)
     {
-        string[] titles = ["Category", "Tag", "Description", "Size", "Manufacturer", "Model", "Customer part code", "Unit", "Job total", "Held up by", "Not yet verified"];
+        string[] titles = ["Category", "Tag", "Description", "Size", "Manufacturer", "Model", "Customer part code", "Unit", "Job total", "Held up by", "Not yet verified",
+            "Waste allowance", "Total with allowance (estimate)", "Product", "Packs (estimate)"];
         Header(sheet, 1, titles);
         var r = 2;
         foreach (var t in model.Sheet.Totals)
@@ -203,7 +227,36 @@ public sealed class ExcelReportRenderer : IReportRenderer
             if (t.IsComplete) N(sheet.Cell(r, 9), t.Total!.Value); else T(sheet.Cell(r, 9), ReportText.Total(t));
             T(sheet.Cell(r, 10), string.Join(", ", t.PendingBuildingTypes));
             N(sheet.Cell(r, 11), t.ProposedCount);
+            T(sheet.Cell(r, 12), ReportText.Waste(t));
+            if (t.WastePercent != 0 && t.CountedWithAllowance is { } withAllowance) N(sheet.Cell(r, 13), withAllowance); else T(sheet.Cell(r, 13), ReportText.WithAllowance(t));
+            T(sheet.Cell(r, 14), ReportText.Product(t));
+            if (t.Packs is { } packs) N(sheet.Cell(r, 15), packs); else T(sheet.Cell(r, 15), ReportText.Packs(t));
             r++;
+        }
+
+        // Runs whose packs deserve a second look, with whether a person has accepted them.
+        var flagged = ReportText.FlaggedRuns(model).ToList();
+        if (flagged.Count > 0)
+        {
+            r += 2;
+            T(sheet.Cell(r, 1), "Runs to look at: estimates from this job's settings, for information");
+            sheet.Cell(r, 1).Style.Font.Bold = true;
+            r++;
+            string[] flagTitles = ["Description", "Size", "Building type", "Length per building", "Packs per building", "Packs for the job", "Left over", "Status"];
+            for (var i = 0; i < flagTitles.Length; i++) { T(sheet.Cell(r, i + 1), flagTitles[i]); sheet.Cell(r, i + 1).Style.Font.Bold = true; }
+            r++;
+            foreach (var (line, run) in flagged)
+            {
+                T(sheet.Cell(r, 1), line.Type);
+                T(sheet.Cell(r, 2), line.Size);
+                T(sheet.Cell(r, 3), run.BuildingType);
+                N(sheet.Cell(r, 4), run.Length);
+                N(sheet.Cell(r, 5), run.Packs);
+                if (run.PacksTotal is { } total) N(sheet.Cell(r, 6), total); else T(sheet.Cell(r, 6), "TBD");
+                T(sheet.Cell(r, 7), ReportText.FlagText(run));
+                T(sheet.Cell(r, 8), ReportText.FlagStatus(run));
+                r++;
+            }
         }
 
         Finish(sheet, 1, titles.Length);
@@ -339,11 +392,19 @@ public sealed class HtmlReportRenderer : IReportRenderer
         }
 
         sb.Append("</tbody></table><h2>Job totals</h2><table><thead><tr>");
-        foreach (var t in new[] { "Category", "Tag", "Description", "Size", "Manufacturer", "Model", "Part code", "Unit", "Total", "Held up by", "Not yet verified" }) sb.Append($"<th>{t}</th>");
+        foreach (var t in new[] { "Category", "Tag", "Description", "Size", "Manufacturer", "Model", "Part code", "Unit", "Total", "Held up by", "Not yet verified", "Waste allowance", "Total with allowance (estimate)", "Product", "Packs (estimate)" }) sb.Append($"<th>{t}</th>");
         sb.Append("</tr></thead><tbody>");
         foreach (var t in model.Sheet.Totals)
-            sb.Append($"<tr><td>{E(t.Category)}</td><td>{E(t.Tag)}</td><td>{E(t.Type)}</td><td>{E(t.Size)}</td><td>{E(t.Manufacturer)}</td><td>{E(t.Model)}</td><td>{E(t.CustomerPartCode)}</td><td>{t.Unit}</td><td class=\"n\">{E(ReportText.Total(t))}</td><td>{E(string.Join(", ", t.PendingBuildingTypes))}</td><td class=\"n\">{t.ProposedCount}</td></tr>");
+            sb.Append($"<tr><td>{E(t.Category)}</td><td>{E(t.Tag)}</td><td>{E(t.Type)}</td><td>{E(t.Size)}</td><td>{E(t.Manufacturer)}</td><td>{E(t.Model)}</td><td>{E(t.CustomerPartCode)}</td><td>{t.Unit}</td><td class=\"n\">{E(ReportText.Total(t))}</td><td>{E(string.Join(", ", t.PendingBuildingTypes))}</td><td class=\"n\">{t.ProposedCount}</td><td class=\"n\">{E(ReportText.Waste(t))}</td><td class=\"n\">{E(ReportText.WithAllowance(t))}</td><td>{E(ReportText.Product(t))}</td><td class=\"n\">{E(ReportText.Packs(t))}</td></tr>");
         sb.Append("</tbody></table>");
+        var flaggedRuns = ReportText.FlaggedRuns(model).ToList();
+        if (flaggedRuns.Count > 0)
+        {
+            sb.Append("<h3>Runs to look at</h3><p class=\"muted\">Estimates from this job's settings, for information.</p><table><thead><tr><th>Description</th><th>Size</th><th>Building type</th><th>Length per building</th><th>Packs per building</th><th>Packs for the job</th><th>Left over</th><th>Status</th></tr></thead><tbody>");
+            foreach (var (line, run) in flaggedRuns)
+                sb.Append($"<tr><td>{E(line.Type)}</td><td>{E(line.Size)}</td><td>{E(run.BuildingType)}</td><td class=\"n\">{ReportText.Qty(run.Length)}</td><td class=\"n\">{run.Packs}</td><td class=\"n\">{(run.PacksTotal is { } pt ? pt.ToString(CultureInfo.InvariantCulture) : "TBD")}</td><td>{E(ReportText.FlagText(run))}</td><td>{E(ReportText.FlagStatus(run))}</td></tr>");
+            sb.Append("</tbody></table>");
+        }
 
         sb.Append("<h2>Holds</h2>");
         if (model.Sheet.UnconfirmedBuildingTypes.Count == 0 && model.Sheet.OpenItems.Count == 0 && model.Sheet.OpenFindings.Count == 0) sb.Append("<p>None.</p>");
@@ -366,7 +427,7 @@ public sealed class HtmlReportRenderer : IReportRenderer
         }
 
         sb.Append($"<h2>Time on this job</h2><p>{model.Metrics.ActiveHours:0.00} active hours and {model.Metrics.IdleHours:0.00} idle hours over {model.Metrics.Sessions} session(s), all people together.</p>");
-        sb.Append("<p class=\"muted\">This tool counts what is on the drawings. It produces no quote, pricing, waste allowance or order quantity.</p></body></html>");
+        sb.Append("<p class=\"muted\">This tool counts what is on the drawings. Counted quantities are never changed by anything below. The waste allowance, packs and flags shown beside the job totals are estimates from this job's own settings, for information. It produces no quote or pricing.</p></body></html>");
         return Encoding.UTF8.GetBytes(sb.ToString());
     }
 }

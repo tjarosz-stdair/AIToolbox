@@ -108,6 +108,59 @@ public sealed class IssuedReportTests(SqlFixture db) : IClassFixture<SqlFixture>
     }
 
     [Fact]
+    public async Task The_totals_carry_the_allowance_product_and_packs_and_every_format_lists_the_runs_worth_a_look_as_information()
+    {
+        var job = await SeedAsync();
+        var j = ("@j", (object?)job.JobId);
+        var producer = await db.ScalarAsync<long>("SELECT TOP 1 ProducerId FROM ductwork.Entity WHERE JobId = @j;", j);
+        var task = await db.ScalarAsync<long>("SELECT TOP 1 ProcessingTaskId FROM ductwork.Entity WHERE JobId = @j;", j);
+        var type = await db.ScalarAsync<long>("SELECT TOP 1 BuildingTypeId FROM ductwork.Entity WHERE JobId = @j;", j);
+
+        // A 25 ft bag product, one traced 27.5 ft run mapped to it, and a 10% job allowance. Type 4 stands for 26 buildings.
+        var product = await db.ScalarAsync<long>(
+            "INSERT INTO ductwork.JobProduct (JobId, Name, NameNormalized, PackQuantity, PackUnit, CreatedBy) OUTPUT inserted.ProductId VALUES (@j, N'7in flex, 25 ft bag', N'7in flex, 25 ft bag', 25, 'LF', 'tests');", j);
+        await db.ExecAsync(
+            """
+            INSERT INTO ductwork.Entity (JobId, BuildingTypeId, ProducerId, ProcessingTaskId, DetectionId, Type, Size, Quantity, Unit, Method, Family, Confidence, SurfacedAs, ReviewLevelAtCreation,
+                ReviewStatus, Disposition, PathJson, JobProductId)
+            VALUES (@j, @t, @p, @k, 'run1', 'Flex duct', '7in', 27.5, 'LF', 'Manual', NULL, 1, 'Batch', 'Sensitive', 'Verified', 'Included', '[[0,0],[1,0]]', @prod);
+            """, j, ("@t", type), ("@p", producer), ("@k", task), ("@prod", product));
+        await db.ExecAsync("INSERT INTO ductwork.JobCountSetting (JobId, DefaultWastePercent, LeftoverFlagPercent, UpdatedBy) VALUES (@j, 10, 15, 'tests');", j);
+        await new JobRepository(db.ConnectionString).BeginCompleteAsync(job.JobId, Ctx(Owner));
+
+        var reports = Service();
+        var issued = await reports.IssueAsync(job.JobId, Ctx(Owner));
+
+        // Excel: the count is untouched (27.5 ft x 26 = 715), the allowance and packs are beside it, and the flagged run is listed with its status.
+        using (var book = Book((await reports.GetStoredAsync(job.JobId, issued.Single(r => r.Format == "xlsx").PublicId)).Item2))
+        {
+            var totals = book.Worksheet("Job totals");
+            var row = totals.RowsUsed().Single(r => r.Cell(3).GetString() == "Flex duct");
+            Assert.Equal(715d, row.Cell(9).GetDouble());
+            Assert.Equal(("10%", 786.5, "7in flex, 25 ft bag", 52d), (row.Cell(12).GetString(), row.Cell(13).GetDouble(), row.Cell(14).GetString(), row.Cell(15).GetDouble()));   // 30.25 ft needs 2 bags per building, x 26
+            Assert.Contains("Packs (estimate)", totals.Row(1).Cells().Select(c => c.GetString()));
+            var heading = totals.RowsUsed().Single(r => r.Cell(1).GetString().StartsWith("Runs to look at"));
+            var flagged = totals.Row(heading.RowNumber() + 2);
+            Assert.Equal(("Flex duct", "Type 4", "Needs a look"), (flagged.Cell(1).GetString(), flagged.Cell(3).GetString(), flagged.Cell(8).GetString()));
+            Assert.Contains("left over", flagged.Cell(7).GetString());
+            // The boots and the fan have no product, so those columns are blank rather than guessed.
+            Assert.Equal(("", ""), (totals.RowsUsed().Single(r => r.Cell(3).GetString() == "Exhaust fan").Cell(14).GetString(), totals.RowsUsed().Single(r => r.Cell(3).GetString() == "Exhaust fan").Cell(15).GetString()));
+        }
+
+        // HTML says the same, and says the estimates are information.
+        var html = Encoding.UTF8.GetString((await reports.GetStoredAsync(job.JobId, issued.Single(r => r.Format == "html").PublicId)).Item2);
+        Assert.Contains("Runs to look at", html);
+        Assert.Contains("Needs a look", html);
+        Assert.Contains("7in flex, 25 ft bag", html);
+        Assert.Contains("estimates from this job", html);
+        Assert.DoesNotContain("produces no quote, pricing, waste allowance or order quantity", html);
+
+        // The PDF still opens as a PDF.
+        using var pdf = PdfReader.Open(new MemoryStream((await reports.GetStoredAsync(job.JobId, issued.Single(r => r.Format == "pdf").PublicId)).Item2), PdfDocumentOpenMode.Import);
+        Assert.True(pdf.PageCount >= 1);
+    }
+
+    [Fact]
     public async Task The_workbook_says_what_the_count_sheet_says_with_the_extension_computed_and_units_kept_apart()
     {
         var job = await CompletingJobAsync();

@@ -294,6 +294,7 @@ public static class DuctworkServiceCollectionExtensions
         services.AddSingleton(sp => new TaskBindingRepository(sp.GetRequiredService<Func<CancellationToken, Task<SqlConnection>>>()));
         services.AddSingleton(sp => new BuildingTypeRepository(sp.GetRequiredService<Func<CancellationToken, Task<SqlConnection>>>()));
         services.AddSingleton(sp => new JobProductRepository(sp.GetRequiredService<Func<CancellationToken, Task<SqlConnection>>>()));
+        services.AddSingleton(sp => new CountSettingsRepository(sp.GetRequiredService<Func<CancellationToken, Task<SqlConnection>>>()));
         services.AddSingleton<IProductCatalog, ManualProductCatalog>();
         services.AddSingleton(sp => new EntityRepository(sp.GetRequiredService<Func<CancellationToken, Task<SqlConnection>>>()));
         services.AddSingleton(sp => new CountSheetRepository(sp.GetRequiredService<Func<CancellationToken, Task<SqlConnection>>>()));

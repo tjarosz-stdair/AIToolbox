@@ -110,6 +110,55 @@ public sealed class JobProductTests(SqlFixture db) : IClassFixture<SqlFixture>
         Assert.Null(cleared.JobProductId);
     }
 
+    private CountSettingsRepository Settings => new(Open);
+
+    [Fact]
+    public async Task Waste_settings_are_saved_per_job_and_per_line_validated_audited_and_drive_the_count_sheet_without_changing_its_counts()
+    {
+        var s = await JobAsync();
+        var bag = await Products.CreateAsync(s.Job.JobId, Bag(), s.Token, Ctx(Editor));
+        var run = await ItemAsync(s);
+        await Review.EditAsync(run.EntityId, new EntityEdit { Quantity = 128, JobProductId = bag.ProductId }, run.Revision, null, s.Token, Ctx(Editor));
+        var sheets = new CountSheetRepository(Open);
+
+        // Nothing set: no allowance, the standard 15% warning, and packs from the plain total (128 ft / 25 ft bags = 6).
+        var plain = (await sheets.BuildAsync(s.Job.JobId)).Totals.Single();
+        Assert.Equal((128m, 0m, true, 6, 128m), (plain.Total, plain.WastePercent, plain.WasteIsDefault, plain.Packs, plain.CountedWithAllowance));
+        Assert.Equal(15m, (await sheets.BuildAsync(s.Job.JobId)).Settings.LeftoverFlagPercent);
+
+        // A job default of 10%: 140.8 ft, still 6 bags. The count itself does not move.
+        var defaults = await Settings.SetDefaultsAsync(s.Job.JobId, 10, 20, s.Token, Ctx(Editor));
+        Assert.Equal((10m, 20m), (defaults.DefaultWastePercent, defaults.LeftoverFlagPercent));
+        var withDefault = (await sheets.BuildAsync(s.Job.JobId)).Totals.Single();
+        Assert.Equal((128m, 10m, true, 140.8m, 6), (withDefault.Total, withDefault.WastePercent, withDefault.WasteIsDefault, withDefault.CountedWithAllowance, withDefault.Packs));
+
+        // This line gets its own 25%: 160 ft, 7 bags. Setting the same value again changes nothing; taking it off returns to the default.
+        var line = await Settings.SetLineWasteAsync(s.Job.JobId, withDefault.LineKey, 25, s.Token, Ctx(Editor));
+        Assert.Equal(25m, line.LineWastePercent[withDefault.LineKey]);
+        await Settings.SetLineWasteAsync(s.Job.JobId, withDefault.LineKey, 25, s.Token, Ctx(Editor));
+        var own = (await sheets.BuildAsync(s.Job.JobId)).Totals.Single();
+        Assert.Equal((25m, false, 160m, 7), (own.WastePercent, own.WasteIsDefault, own.CountedWithAllowance, own.Packs));
+        await Settings.SetLineWasteAsync(s.Job.JobId, withDefault.LineKey, 0, s.Token, Ctx(Editor));                      // an explicit zero is an allowance of its own
+        Assert.Equal((0m, false), ((await sheets.BuildAsync(s.Job.JobId)).Totals.Single().WastePercent, (await sheets.BuildAsync(s.Job.JobId)).Totals.Single().WasteIsDefault));
+        await Settings.SetLineWasteAsync(s.Job.JobId, withDefault.LineKey, null, s.Token, Ctx(Editor));
+        var back = (await sheets.BuildAsync(s.Job.JobId)).Totals.Single();
+        Assert.Equal((10m, true), (back.WastePercent, back.WasteIsDefault));
+
+        // Settings are the job's own, bounded, and need the edit lock.
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Settings.SetDefaultsAsync(s.Job.JobId, -1, null, s.Token, Ctx(Editor)));
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Settings.SetDefaultsAsync(s.Job.JobId, 201, null, s.Token, Ctx(Editor)));
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Settings.SetDefaultsAsync(s.Job.JobId, null, 101, s.Token, Ctx(Editor)));
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Settings.SetLineWasteAsync(s.Job.JobId, "  ", 5, s.Token, Ctx(Editor)));
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Settings.SetLineWasteAsync(s.Job.JobId, new string('k', 451), 5, s.Token, Ctx(Editor)));
+        await Assert.ThrowsAnyAsync<Exception>(() => Settings.SetDefaultsAsync(s.Job.JobId, 5, null, s.Token, Ctx(Viewer)));
+        Assert.Equal(10m, (await Settings.GetAsync(s.Job.JobId)).DefaultWastePercent);
+
+        // Another job's settings are its own.
+        var other = await JobAsync();
+        Assert.Equal((0m, 15m), ((await Settings.GetAsync(other.Job.JobId)).DefaultWastePercent, (await Settings.GetAsync(other.Job.JobId)).LeftoverFlagPercent));
+        Assert.True((await new JobRepository(db.ConnectionString).VerifyAuditChainAsync(s.Job.JobId)).IsValid);
+    }
+
     [Fact]
     public async Task Many_items_are_mapped_at_once_each_with_its_own_revision_and_one_wrong_item_changes_nothing()
     {

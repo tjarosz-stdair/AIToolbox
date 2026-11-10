@@ -83,10 +83,20 @@ public sealed class PdfReportRenderer : IReportRenderer
         }
 
         Heading(section, "Job totals");
-        var totals = NewTable(section, width, [9, 6, 16, 9, 9, 9, 8, 5, 9, 12, 6],
-            ["Category", "Tag", "Description", "Size", "Manufacturer", "Model", "Part code", "Unit", "Total", "Held up by", "Not yet verified"], numeric: [8, 10]);
+        var totals = NewTable(section, width, [7, 5, 12, 7, 7, 6, 6, 4, 7, 8, 4, 4, 6, 10, 4],
+            ["Category", "Tag", "Description", "Size", "Manufacturer", "Model", "Part code", "Unit", "Total", "Held up by", "Not yet verified", "Waste", "With allowance (est.)", "Product", "Packs (est.)"], numeric: [8, 10, 11, 12, 14]);
         foreach (var t in model.Sheet.Totals)
-            Row(totals, [t.Category, t.Tag, t.Type, t.Size, t.Manufacturer, t.Model, t.CustomerPartCode, t.Unit.ToString(), ReportText.Total(t), string.Join(", ", t.PendingBuildingTypes), t.ProposedCount.ToString(CultureInfo.InvariantCulture)], [8, 10]);
+            Row(totals, [t.Category, t.Tag, t.Type, t.Size, t.Manufacturer, t.Model, t.CustomerPartCode, t.Unit.ToString(), ReportText.Total(t), string.Join(", ", t.PendingBuildingTypes), t.ProposedCount.ToString(CultureInfo.InvariantCulture),
+                ReportText.Waste(t), ReportText.WithAllowance(t), ReportText.Product(t), ReportText.Packs(t)], [8, 10, 11, 12, 14]);
+
+        var flagged = ReportText.FlaggedRuns(model).ToList();
+        if (flagged.Count > 0)
+        {
+            section.AddParagraph("Runs to look at: estimates from this job's settings, for information.", "Muted");
+            var flags = NewTable(section, width, [16, 8, 14, 9, 9, 9, 24, 11], ["Description", "Size", "Building type", "Length per building", "Packs per building", "Packs for the job", "Left over", "Status"], numeric: [3, 4, 5]);
+            foreach (var (line, run) in flagged)
+                Row(flags, [line.Type, line.Size, run.BuildingType, ReportText.Qty(run.Length), run.Packs.ToString(CultureInfo.InvariantCulture), run.PacksTotal is { } pt ? pt.ToString(CultureInfo.InvariantCulture) : "TBD", ReportText.FlagText(run), ReportText.FlagStatus(run)], [3, 4, 5]);
+        }
 
         Heading(section, "Holds");
         if (model.Sheet.UnconfirmedBuildingTypes.Count == 0 && model.Sheet.OpenItems.Count == 0 && model.Sheet.OpenFindings.Count == 0) section.AddParagraph("None.");
@@ -107,7 +117,7 @@ public sealed class PdfReportRenderer : IReportRenderer
 
         Heading(section, "Time on this job");
         section.AddParagraph($"{model.Metrics.ActiveHours:0.00} active hours and {model.Metrics.IdleHours:0.00} idle hours over {model.Metrics.Sessions} session(s), all people together.");
-        section.AddParagraph("This tool counts what is on the drawings. It produces no quote, pricing, waste allowance or order quantity.", "Muted");
+        section.AddParagraph("This tool counts what is on the drawings. Counted quantities are never changed by anything below. The waste allowance, packs and flags shown beside the job totals are estimates from this job's own settings, for information. It produces no quote or pricing.", "Muted");
 
         var renderer = new PdfDocumentRenderer { Document = doc };
         renderer.RenderDocument();

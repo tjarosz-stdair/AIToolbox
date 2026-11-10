@@ -167,3 +167,12 @@
 .dw-layers > summary { list-style: none; cursor: pointer; }
 .dw-layers > summary::-webkit-details-marker { display: none; }
 .dw-layers-pop { position: absolute; z-index: 30; top: 100%; left: 0; margin-top: .25rem; min-width: 16rem; max-width: 24rem; background: var(--dw-surface, #fff); color: inherit; border: 1px solid var(--dw-line); border-radius: .4rem; padding: .6rem .75rem; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
+
+/* Waste, packs and flags on the count sheet */
+.dw-narrow { width: 4.5rem; display: inline-block; }
+.dw-flag { font-weight: 700; }
+.dw-flag-leftover { color: #d97706; }
+.dw-flag-short { color: #dc2626; }
+.dw-flag-ack { color: #6b7280; }
+.dw-runs-row > td { padding-top: 0; border-top: 0; }
+.dw-runtable { background: #f8f9fa; }

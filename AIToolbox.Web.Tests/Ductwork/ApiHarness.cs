@@ -163,6 +163,9 @@ public sealed class ApiHarness(DuctworkDatabase db)
     public DuctworkLockController LockApi(string email, string tab, long? fencing = null, bool admin = false) =>
         With(new DuctworkLockController(JobRepo, LockService), Person(email, admin), tab, fencing);
 
+    public DuctworkCountSettingsController CountSettingsApi(string email, string tab, long? fencing = null) =>
+        With(new DuctworkCountSettingsController(JobRepo, LockService, new CountSettingsRepository(Open)), Person(email), tab, fencing);
+
     public DuctworkProductsController ProductsApi(string email, string tab, long? fencing = null) =>
         With(new DuctworkProductsController(JobRepo, LockService, new JobProductRepository(Open), new EntityReviewRepository(Open)), Person(email), tab, fencing);
 

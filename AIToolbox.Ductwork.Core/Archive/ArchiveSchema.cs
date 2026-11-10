@@ -58,6 +58,8 @@ internal static class ArchiveSchema
         new("JobTag", "TagId", ByJob, "TagId", []),
         new("BuildingType", "BuildingTypeId", ByJob, "BuildingTypeId", []),
         new("JobProduct", "ProductId", ByJob, "ProductId", []),
+        new("JobCountSetting", "JobId", ByJob, "JobId", []),
+        new("TotalLineSetting", "LineSettingId", ByJob, "LineSettingId", []),
         new("ProcessingTask", "ProcessingTaskId", ByJob, "ProcessingTaskId", []),
         // The job's own rules, the rules it wrote, and any other rule that changed one of its items.
         new("InterpretationRule", "RuleId",

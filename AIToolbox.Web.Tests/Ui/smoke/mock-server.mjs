@@ -62,6 +62,40 @@ function runFields(path, viewId) {
   return { unit: "LF", quantity: Math.round((pts / 72) * (view?.scaleRatio || 0) / 12 * 100) / 100, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
 }
 
+// The totals lines for traced runs, worked out the way the real count sheet does it: a line per size and product, each run rounded up to whole packs unless a person set its packs,
+// flagged when a lot is left over or the packs fall short, and the flag grey while the person's acknowledgement still matches.
+function runTotals() {
+  const st = runState;
+  const runs = st.entities.filter((e) => e.path);
+  const groups = new Map();
+  for (const e of runs) { const k = `${e.size}|${e.jobProductId ?? ""}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
+  const out = [];
+  for (const list of groups.values()) {
+    const first = list[0];
+    const product = st.products.find((p) => p.productId === first.jobProductId);
+    const key = `|||${first.type.toLowerCase()}|${(first.size || "").toLowerCase()}||||lf|${first.jobProductId ?? ""}`;
+    const own = st.settings.lines[key];
+    const waste = own ?? st.settings.defaultWastePercent;
+    const total = list.reduce((n, e) => n + e.quantity, 0);
+    const plans = product ? list.map((e) => {
+      const required = Math.round(e.quantity * (1 + waste / 100) * 10000) / 10000;
+      const packs = e.packsOverride ?? Math.ceil(required / product.packQuantity);
+      const supplied = packs * product.packQuantity;
+      const leftoverPercent = supplied > 0 ? Math.round(((supplied - required) / supplied) * 10000) / 100 : 0;
+      const flag = supplied < required ? "Short" : leftoverPercent > st.settings.leftoverFlagPercent ? "Leftover" : "None";
+      const signature = flag === "None" ? null : `${flag.toLowerCase()}:${packs}:${required}:${product.packQuantity}:${st.settings.leftoverFlagPercent}`;
+      return { entityId: e.publicId, revision: e.revision, buildingType: "Not assigned to a building type", length: e.quantity, multiplier: 1, required, packs, packsOverridden: e.packsOverride != null, packsTotal: packs, supplied,
+        leftover: supplied - required, leftoverPercent, flag, flagSignature: signature, acknowledged: signature !== null && e.packFlagAck === signature };
+    }) : [];
+    out.push({ category: null, tag: null, type: first.type, size: first.size, manufacturer: null, model: null, customerPartCode: null, unit: "LF", total: Math.round(total * 100) / 100, knownPart: total, isComplete: true, pendingBuildingTypes: [], proposedCount: 0,
+      lineKey: key, productId: first.jobProductId ?? null, productName: product?.name ?? null, packQuantity: product?.packQuantity ?? null, packUnit: product?.packUnit ?? null, wastePercent: waste, wasteIsDefault: own === undefined,
+      countedWithAllowance: Math.round(total * (1 + waste / 100) * 10000) / 10000, packs: product ? plans.reduce((n, p) => n + p.packs, 0) : null, runs: plans, unacknowledgedFlags: plans.filter((p) => p.flag !== "None" && !p.acknowledged).length,
+      entityIds: list.map((e) => e.publicId) });
+  }
+
+  return out;
+}
+
 export function createState() {
   const iso = "2026-10-16T12:00:00Z";
   const item = (n, over = {}) => ({
@@ -72,6 +106,7 @@ export function createState() {
   });
   return {
     products: [],
+    settings: { defaultWastePercent: 0, leftoverFlagPercent: 15, lines: {} },
     violations: [], calls: [], lockHeld: false, fencing: 0,
     job: { jobId: 1, publicId: "j1", name: "Whiteland Apartments", customerName: "Acme", projectName: "Phase 2", siteAddress: "1 Main St", ownerEmail: "owner@example.com", state: "Draft", completionVersion: 0, stateVersion: 3,
       reviewLevel: "Sensitive", baselineManualHours: null, createdUtc: iso, createdBy: "owner@example.com", updatedUtc: iso },
@@ -124,7 +159,7 @@ export function startServer(state = createState()) {
         state.uploads.set("stuck2", { id: "stuck2", total: 8000, received: 4096, chunk: 4096, name: "half-sent.pdf", bytes: [], stalled: true, idle: 3000, by: "ed@example.com" });
         return json(res, 200, { seeded: 2 });
       }
-      if (p === "/__state") return json(res, 200, { violations: state.violations, calls: state.calls, entities: state.entities, tasks: state.tasks, lockHeld: state.lockHeld, job: state.job, uploads: [...state.uploads.values()].map((u) => ({ id: u.id, received: u.received, total: u.total })), files: state.files, sheets: state.sheets, types: state.types, findings: state.findings, rules: state.rules, tags: state.tags, approvals: state.approvals, steps: state.steps, products: state.products });
+      if (p === "/__state") return json(res, 200, { violations: state.violations, calls: state.calls, entities: state.entities, tasks: state.tasks, lockHeld: state.lockHeld, job: state.job, uploads: [...state.uploads.values()].map((u) => ({ id: u.id, received: u.received, total: u.total })), files: state.files, sheets: state.sheets, types: state.types, findings: state.findings, rules: state.rules, tags: state.tags, approvals: state.approvals, steps: state.steps, products: state.products, settings: state.settings });
       if (p === "/Ductwork") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("jobs")); }
       if (/^\/Ductwork\/Jobs\/\d+$/.test(p)) { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("job", "", url.searchParams)); }
       if (p === "/Ductwork/Archives") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("archives")); }
@@ -211,15 +246,19 @@ export function startServer(state = createState()) {
       if ((r = m(/^\/jobs\/1\/entities\/([^/]+)\/history$/))) return json(res, 200, [{ entityRevisionId: 1, entityId: 3, revisionNo: 2, action: "Reviewed", changedBy: "owner@example.com", changedUtc: "2026-10-16T12:00:00Z", reason: null, beforeJson: "{}", afterJson: "{}", undoOfRevisionNo: null }]);
       if (route === "/jobs/1/reports") return json(res, 200, [{ reportId: "11111111-1111-1111-1111-111111111111", completionVersion: 1, format: "xlsx", fileName: "count-sheet-1-v1-20261016.xlsx", bytes: 8192, isFinal: true, generatedBy: "owner@example.com", generatedUtc: "2026-10-16T12:00:00Z", sha256: "ab" }]);
       if (route === "/jobs/1/count-sheet") {
-        return json(res, 200, {
+        const sheet = {
           jobId: 1, isFinal: false, unconfirmedBuildingTypes: ["Type 5"], openFindings: [{ findingId: "fi1", kind: "GrammarVariant", question: "A boot labelled 4x12: is the depth 7?", item: "Boot 4x12x7" }],
           openItems: [{ buildingType: "Type 4", type: "CfmOnlyTerminal", tag: "100 CFM", size: null, quantity: 1, unit: "EA", disposition: "TBD", reason: "Not decided" }],
           blocks: [{ buildingTypeId: 1, name: "Type 4", kind: "UnitType", multiplier: 26, multiplierSource: "Manual", multiplierEvidence: null, multiplierConfirmed: true, isUnassigned: false,
             lines: [{ category: null, tag: null, type: "Boot", size: "4x10x7", manufacturer: null, model: null, customerPartCode: null, unit: "EA", disposition: "Included", quantityPerBuilding: 3, multiplier: 26, extendedQuantity: 78, state: "Known", entityCount: 3, verifiedCount: 1, proposedCount: 2, staleCount: 0 }] },
           { buildingTypeId: 2, name: "Type 5", kind: "UnitType", multiplier: null, multiplierSource: null, multiplierEvidence: null, multiplierConfirmed: false, isUnassigned: false,
             lines: [{ category: null, tag: null, type: "Boot", size: "4x10x7", manufacturer: null, model: null, customerPartCode: null, unit: "EA", disposition: "Included", quantityPerBuilding: 1, multiplier: null, extendedQuantity: null, state: "MultiplierUnconfirmed", entityCount: 1, verifiedCount: 0, proposedCount: 1, staleCount: 0 }] }],
-          totals: [{ category: null, tag: null, type: "Boot", size: "4x10x7", manufacturer: null, model: null, customerPartCode: null, unit: "EA", total: null, knownPart: 78, isComplete: false, pendingBuildingTypes: ["Type 5"], proposedCount: 3 }]
-        });
+          totals: [{ category: null, tag: null, type: "Boot", size: "4x10x7", manufacturer: null, model: null, customerPartCode: null, unit: "EA", total: null, knownPart: 78, isComplete: false, pendingBuildingTypes: ["Type 5"], proposedCount: 3,
+            lineKey: "boot", productId: null, productName: null, wastePercent: 0, wasteIsDefault: true, countedWithAllowance: null, packs: null, runs: [], unacknowledgedFlags: 0, entityIds: ["e1", "e2"] }]
+        };
+        sheet.settings = { defaultWastePercent: state.settings.defaultWastePercent, leftoverFlagPercent: state.settings.leftoverFlagPercent };
+        sheet.totals.push(...runTotals());
+        return json(res, 200, sheet);
       }
       if (route === "/jobs/1/archive") return json(res, 200, { state: "Draft", canArchive: false, canRestore: false, archives: [], operations: [] });
       if (route === "/admin/job-managers") return json(res, 200, state.managers);
@@ -273,7 +312,8 @@ export function startServer(state = createState()) {
     }
     if (method === "POST" && (r = m(/^\/jobs\/1\/entities\/([^/]+)\/undo$/))) { const e = entity(r[1]); return json(res, 200, bump(e, { reviewStatus: "Proposed" })); }
     if (method === "POST" && route === "/jobs/1/undo") { const e = state.entities.find((x) => x.revision > 1) || state.entities[0]; return json(res, 200, bump(e, { reviewStatus: "Proposed" })); }
-    if (method === "PATCH" && (r = m(/^\/jobs\/1\/entities\/([^/]+)$/))) { const e = entity(r[1]); const b = bodyJson(); const run = b.path ? runFields(b.path, b.viewId || e.viewId) : {}; return json(res, 200, bump(e, { size: b.size ?? e.size, quantity: b.quantity ?? e.quantity, ...(b.jobProductId != null ? { jobProductId: b.jobProductId } : {}), ...(b.clearJobProduct ? { jobProductId: null } : {}), ...(b.path ? { path: b.path, quantity: run.quantity, box: { x0: run.box[0], y0: run.box[1], x1: run.box[2], y1: run.box[3] } } : {}) })); }
+    if (method === "PATCH" && (r = m(/^\/jobs\/1\/entities\/([^/]+)$/))) { const e = entity(r[1]); const b = bodyJson(); const run = b.path ? runFields(b.path, b.viewId || e.viewId) : {}; return json(res, 200, bump(e, { size: b.size ?? e.size, quantity: b.quantity ?? e.quantity, ...(b.jobProductId != null ? { jobProductId: b.jobProductId } : {}), ...(b.clearJobProduct ? { jobProductId: null } : {}),
+      ...(b.packsOverride != null ? { packsOverride: b.packsOverride } : {}), ...(b.clearPacksOverride ? { packsOverride: null } : {}), ...(b.packFlagAck != null ? { packFlagAck: b.packFlagAck } : {}), ...(b.clearPackFlagAck ? { packFlagAck: null } : {}), ...(b.path ? { path: b.path, quantity: run.quantity, box: { x0: run.box[0], y0: run.box[1], x1: run.box[2], y1: run.box[3] } } : {}) })); }
     if (method === "POST" && route === "/jobs/1/entities") {
       const b = bodyJson();
       if (b.path) Object.assign(b, runFields(b.path, b.viewId));
@@ -281,6 +321,22 @@ export function startServer(state = createState()) {
         reviewStatus: "Manual", disposition: "Included", resolutionSource: "UserAdded", isStale: false, sheetViewRef: null, box: { x0: b.box[0], y0: b.box[1], x1: b.box[2], y1: b.box[3] }, path: b.path || null, jobProductId: b.jobProductId ?? null, evidence: b.evidence, revision: 1, viewId: b.viewId, sheetId: "s1" };
       state.entities.push(e);
       return json(res, 201, e);
+    }
+    if (method === "PUT" && route === "/jobs/1/count-settings") {
+      const b = bodyJson();
+      if (b.defaultWastePercent != null) state.settings.defaultWastePercent = b.defaultWastePercent;
+      if (b.leftoverFlagPercent != null) state.settings.leftoverFlagPercent = b.leftoverFlagPercent;
+      return json(res, 200, state.settings);
+    }
+    if (method === "PUT" && route === "/jobs/1/count-settings/lines") {
+      const b = bodyJson();
+      if (b.wastePercent == null) delete state.settings.lines[b.lineKey]; else state.settings.lines[b.lineKey] = b.wastePercent;
+      return json(res, 200, state.settings);
+    }
+    if (method === "POST" && route === "/jobs/1/products/assign") {
+      const b = bodyJson();
+      for (const e of state.entities) if ((b.entityIds || []).includes(e.publicId)) e.jobProductId = b.productId;
+      return json(res, 200, { changed: (b.entityIds || []).length, requested: (b.entityIds || []).length });
     }
     if (method === "POST" && route === "/jobs/1/products") {
       const b = bodyJson();

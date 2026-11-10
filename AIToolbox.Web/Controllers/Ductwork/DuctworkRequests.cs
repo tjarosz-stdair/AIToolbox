@@ -71,6 +71,10 @@ public sealed record UpdateProductRequest(int ExpectedRevision, string? Name, st
 
 public sealed record AssignProductRequest(Guid[]? EntityIds, long? ProductId);
 
+public sealed record SetCountDefaultsRequest(decimal? DefaultWastePercent, decimal? LeftoverFlagPercent);
+
+public sealed record SetLineWasteRequest(string? LineKey, decimal? WastePercent);
+
 // ---- workers
 
 public sealed record DrainWorkerRequest(bool Drain);

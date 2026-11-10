@@ -319,7 +319,55 @@ try {
     await s.waitFor("document.querySelector('[data-product-line]')?.innerText.includes('Boot 4x12x7, each')", 5000, "the product on the item panel");
   });
 
+  await step("the totals show a run's packs from its product, flag the leftover and a short run, let the flag be accepted, and bring it back when the numbers change", async () => {
+    const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
+    const line = "[data-total-line*='flex duct']";
+    const set = (selector, value) => s.eval(`(() => { const i = document.querySelector(${JSON.stringify(selector)}); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const runState = async () => (await state()).entities.find((e) => e.path);
+
+    await tab("count", "Job totals", "Flex duct", "The counts never change");
+    // No product yet: the length stands alone, with no packs and no list of runs.
+    await s.waitFor(`!!document.querySelector("${line}")`, 5000, "the Flex duct line");
+    if (await s.eval(`!!document.querySelector("[data-runs]")`)) throw new Error("Runs were listed for a line with no product.");
+
+    // Choose the 25 ft bag for the whole line: every item on it is mapped, and packs appear.
+    await s.eval(`(() => { const sel = document.querySelector("${line} select"); sel.value = '1'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await wait(async () => (await runState()).jobProductId === 1, "the line's items to be mapped to the product");
+    await s.waitFor("!!document.querySelector('[data-runs]')", 5000, "the runs list");
+    await s.waitFor("document.querySelector('[data-unseen-flags]')?.innerText.includes('1 run with a pack flag nobody has looked at')", 5000, "the unlooked-at flag message");
+    await s.eval("document.querySelector('[data-runs] summary').click()");
+    await s.waitFor("document.querySelector('[data-run]')?.innerText.includes('left over')", 5000, "the run row with its flag");
+    if ((await s.eval("document.querySelector('[data-run]').dataset.flag")) !== "leftover") throw new Error("A run bought in bags with most of the last one left over was not flagged orange.");
+
+    // Accepting turns it grey, stops it being counted as unseen, and keeps it open.
+    await s.eval("document.querySelector('[data-flag-action=\"accept\"]').click()");
+    await wait(async () => (await runState()).packFlagAck?.startsWith("leftover:"), "the acknowledgement to be saved");
+    await s.waitFor("document.querySelector('[data-run]')?.dataset.flag === 'ack' && !document.querySelector('[data-unseen-flags]')", 5000, "the flag to turn grey");
+    if (!(await s.eval("document.querySelector('[data-runs]').open"))) throw new Error("The run list closed itself after accepting a flag.");
+
+    // The person rounds down to one bag: the run is short (red), and the old acknowledgement no longer matches, so it is back to needing a look.
+    await set("[data-run] input[aria-label^='Packs']", "1");
+    await wait(async () => (await runState()).packsOverride === 1, "the pack count to be saved");
+    await s.waitFor("document.querySelector('[data-run]')?.dataset.flag === 'short' && !!document.querySelector('[data-unseen-flags]')", 5000, "the flag to come back red");
+    await s.waitFor("document.querySelector('[data-run]').innerText.includes('Short')", 3000, "the short message");
+    await s.eval("document.querySelector('[data-flag-action=\"accept\"]').click()");
+    await s.waitFor("document.querySelector('[data-run]')?.dataset.flag === 'ack'", 5000, "the short flag to be accepted");
+
+    // A waste allowance on the line changes the estimate beside the count, never the count, and bad input is refused.
+    await set(`${line} input[aria-label^='Waste allowance']`, "10");
+    await wait(async () => Object.values((await state()).settings.lines).includes(10), "the line's allowance to be saved");
+    await s.waitFor(`document.querySelector("${line}").innerText.includes('LF') && /\\d+\\.\\d+ LF/.test(document.querySelector("${line}").children[5].innerText)`, 5000, "the total with allowance");
+    await set(`${line} input[aria-label^='Waste allowance']`, "abc");
+    await s.waitFor("document.body.innerText.includes('Enter a percentage')", 4000, "the refusal of a bad allowance");
+    await set("input[aria-label='Default waste allowance']", "5");
+    await wait(async () => (await state()).settings.defaultWastePercent === 5, "the default to be saved");
+    await set(`${line} input[aria-label^='Waste allowance']`, "");                                                 // back to the default
+    await wait(async () => Object.keys((await state()).settings.lines).length === 0, "the line to use the default again");
+  });
+
   await step("a sheet is edited from Review, says where it went when left out, and can be brought back", async () => {
+    await tab("review", "To review");
+    await s.waitFor("!!document.querySelector('.dw-review-top select')", 8000, "the sheet list");
     const first = (await state()).sheets[0];
     const id = first.sheetId, title0 = first.title || "";
     const sheetNow = async () => (await state()).sheets.find((x) => x.sheetId === id);
