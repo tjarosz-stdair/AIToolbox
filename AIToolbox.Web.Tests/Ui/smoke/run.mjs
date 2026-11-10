@@ -189,6 +189,16 @@ try {
     await s.waitFor("document.querySelector('.dw-itempanel')?.innerText.includes('4x12x7')", 8000, "the panel for the item clicked on the sheet");
   });
 
+  await step("ticking an item's box switches on Verify chosen, Reject chosen and Clear, and unticking switches them off", async () => {
+    const buttons = `[...document.querySelectorAll('.dw-bulkbar button')].filter((b) => /^(Verify chosen|Reject chosen|Clear)/.test(b.textContent.trim())).map((b) => b.disabled)`;
+    const before = await s.eval(buttons);
+    if (before.length !== 3 || before.some((d) => !d)) throw new Error(`Expected the three buttons off with nothing chosen: ${JSON.stringify(before)}`);
+    await s.eval("(() => { const c = document.querySelector('.dw-tree input[aria-label=\"Choose item\"]'); c.click(); })()");
+    await s.waitFor(`(() => { const b = ${buttons}; return b.length === 3 && b.every((d) => !d); })()`, 5000, "the three buttons to switch on after ticking an item");
+    await s.eval("(() => { const c = document.querySelector('.dw-tree input[aria-label=\"Choose item\"]:checked'); c.click(); })()");
+    await s.waitFor(`(() => { const b = ${buttons}; return b.length === 3 && b.every((d) => d); })()`, 5000, "the three buttons to switch off again");
+  });
+
   await step("an item the detector missed can be added on the sheet", async () => {
     await s.click("button[title^='Click on the page to add']");
     await s.waitFor("document.querySelector('.dw-toolhint')", 4000, "the add tool");

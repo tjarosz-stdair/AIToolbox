@@ -396,6 +396,9 @@ export async function render(container, ctx) {
   function paintToolbarCount() {
     const b = els.filters.querySelector("[data-bulk-count]");
     if (b) b.textContent = String(st.selection.size);
+    // The buttons' disabled state was fixed when the toolbar was drawn (with nothing chosen), so it must follow the selection too.
+    for (const btn of els.filters.querySelectorAll("[data-needs-selection]"))
+      btn.disabled = !st.selection.size || (btn.hasAttribute("data-needs-change") && !ctx.canChange);
   }
 
   function paintFilters() {
@@ -424,9 +427,9 @@ export async function render(container, ctx) {
       h("label", { class: "form-check small" }, h("input", { class: "form-check-input", type: "checkbox", checked: st.filter.thisSheetOnly, onchange: (e) => { st.filter.thisSheetOnly = e.target.checked; paintTree(); } }), " This sheet only"),
       h("label", { class: "form-check small" }, h("input", { class: "form-check-input", type: "checkbox", checked: st.advance, onchange: (e) => { st.advance = e.target.checked; } }), " Move to the next item after verifying or rejecting"),
       h("div", { class: "dw-bulkbar" },
-        h("button", { class: "btn btn-success btn-sm", type: "button", disabled: !ctx.canChange || !st.selection.size, onclick: () => bulk("Verified", [...st.selection]) }, "Verify chosen (", h("span", { dataset: { bulkCount: "" } }, String(st.selection.size)), ")"),
-        h("button", { class: "btn btn-outline-danger btn-sm", type: "button", disabled: !ctx.canChange || !st.selection.size, onclick: () => bulk("Rejected", [...st.selection]) }, "Reject chosen"),
-        h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: !st.selection.size, onclick: () => { st.selection.clear(); paintTree(); paintFilters(); } }, "Clear")),
+        h("button", { class: "btn btn-success btn-sm", type: "button", dataset: { needsSelection: "", needsChange: "" }, disabled: !ctx.canChange || !st.selection.size, onclick: () => bulk("Verified", [...st.selection]) }, "Verify chosen (", h("span", { dataset: { bulkCount: "" } }, String(st.selection.size)), ")"),
+        h("button", { class: "btn btn-outline-danger btn-sm", type: "button", dataset: { needsSelection: "", needsChange: "" }, disabled: !ctx.canChange || !st.selection.size, onclick: () => bulk("Rejected", [...st.selection]) }, "Reject chosen"),
+        h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", dataset: { needsSelection: "" }, disabled: !st.selection.size, onclick: () => { st.selection.clear(); paintTree(); paintFilters(); } }, "Clear")),
       h("div", { class: "dw-bulkbar" },
         h("button", {
           class: "btn btn-outline-success btn-sm", type: "button", disabled: !ctx.canChange || !verifiable.length || !!ctx.entityLoad?.truncated,
