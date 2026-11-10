@@ -185,7 +185,7 @@ export async function render(container, ctx) {
   const paintViewerItems = () => {
     st.viewer.setItems(viewerItems());
     const sheet = currentSheet();
-    st.viewer.setRegions((sheet?.regions || []).map((r) => ({ kind: r.kind, polygon: r.polygon })));
+    st.viewer.setRegions((sheet?.regions || []).map((r) => ({ kind: r.kind, polygon: r.polygon, label: r.kind === "Subtotal" ? r.label : null })));
     st.viewer.setViews((sheet?.views || []).map((v) => ({ label: geo.viewLabel(v), polygon: v.polygon })), st.showViews !== false);
     st.viewer.select(st.selectedId);
   };
@@ -442,15 +442,22 @@ export async function render(container, ctx) {
   };
 
   const addRegion = async (sheet, polygon) => {
-    const kind = select([["Exclude", "Leave this area out of the count"], ["Include", "Count only this area"]], "Exclude");
+    const kind = select([["Subtotal", "Subtotal this area (show it as its own named subtotal)"], ["Exclude", "Leave this area out of the count"], ["Include", "Count only this area"]], "Subtotal");
     const reason = h("input", { class: "form-control", maxlength: 300, placeholder: "For example: legend, not part of the plan" });
+    const label = h("input", { class: "form-control", maxlength: 100, placeholder: "For example: Kitchen", dataset: { areaName: "" } });
+    const reasonField = field("Reason", reason, "Required when leaving an area out.");
+    const labelField = field("Name of the area", label, "Shown as its own subtotal on the count sheet and the reports. Everything completely inside it, and each run whose middle is inside it, is in the subtotal.");
+    const show = () => { reasonField.hidden = kind.value !== "Exclude"; labelField.hidden = kind.value !== "Subtotal"; };
+    kind.addEventListener("change", show);
+    show();
     const result = await dialog({
-      title: "Mark an area", body: h("div", {}, field("What to do", kind), field("Reason", reason, "Required when leaving an area out.")),
-      actions: [{ label: "Cancel" }, { label: "Save", kind: "primary", validate: () => (kind.value === "Exclude" && !reason.value.trim() ? "Say why this area is left out." : null) }]
+      title: "Mark an area", body: h("div", {}, field("What to do", kind), labelField, reasonField),
+      actions: [{ label: "Cancel" }, { label: "Save", kind: "primary", validate: () => (kind.value === "Exclude" && !reason.value.trim() ? "Say why this area is left out." : kind.value === "Subtotal" && !label.value.trim() ? "Give the area a name, such as Kitchen." : null) }]
     });
     setTool("select");
     if (result !== "Save") return;
-    const done = await ctx.edit(() => ctx.api.post(`/jobs/${ctx.jobId}/sheets/${sheet.sheetId}/regions`, { kind: kind.value, reason: reason.value.trim() || null, polygon }), { ok: "Area marked." });
+    const done = await ctx.edit(() => ctx.api.post(`/jobs/${ctx.jobId}/sheets/${sheet.sheetId}/regions`, {
+      kind: kind.value, reason: kind.value === "Exclude" ? reason.value.trim() : null, label: kind.value === "Subtotal" ? label.value.trim() : null, polygon }), { ok: "Area marked." });
     if (done) await refreshSheets();
   };
 
@@ -529,6 +536,7 @@ export async function render(container, ctx) {
         title: "Pages left out of the takeoff are normally hidden here. Show them to look at one or to include it again.", onclick: toggleLeftOut
       }, `Left-out pages (${leftOut})`) : null,
       st.layers?.list?.length ? layersControl() : null,
+      sheet?.regions?.length ? areasControl(sheet) : null,
       sheet ? h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", title: "Change this sheet's number, title, kind or whether it is counted", dataset: { editSheet: "" }, onclick: () => editSheet(sheet) }, "Edit sheet…") : null,
       h("span", { class: "dw-sep" }),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", dataset: { fullScreen: "" }, title: "Full screen: the drawing and panes fill the window (Esc to leave)", onclick: () => setFullScreen(!st.fullScreen) }, "⛶ Full screen"),
@@ -540,7 +548,7 @@ export async function render(container, ctx) {
       tool("add", "Add item", "Click on the page to add an item the detector missed"),
       tool("trace", "Trace run", "Click along a duct to measure it. Double-click or Enter to finish, Backspace to take back a point"),
       tool("calibrate", "Calibrate", "Click two points a known distance apart"),
-      tool("region", "Mark area", "Drag a rectangle to leave an area out of the count"),
+      tool("region", "Mark area", "Drag a rectangle to subtotal an area, leave it out of the count, or count only it"),
       h("span", { class: "dw-sep" }),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: !ctx.canChange, title: "Undo my last change (U)", onclick: undoMine }, "Undo"),
       h("button", { class: `btn btn-sm ${st.showViews === false ? "btn-outline-secondary" : "btn-outline-primary"}`, type: "button", "aria-pressed": st.showViews !== false, title: "Outline the views on this sheet",
@@ -563,6 +571,22 @@ export async function render(container, ctx) {
         h("div", { class: "small text-muted mb-1" }, "Drawing layers. Hiding a layer only changes what you see here, never the file or the count."),
         list.map((l) => h("label", { class: "form-check small d-block" },
           h("input", { class: "form-check-input", type: "checkbox", checked: l.visible, dataset: { layerName: l.name }, onchange: (ev) => toggleLayer(l, ev.target.checked) }), ` ${l.name}`))));
+  }
+
+  /** The areas marked on this sheet, always reachable from the toolbar, each with a way to remove it. */
+  function areasControl(sheet) {
+    const what = (r) => (r.kind === "Subtotal" ? `Subtotal: ${r.label}` : r.kind === "Exclude" ? `Left out: ${r.reason || ""}` : "Count only this area");
+    return h("details", { class: "dw-layers", dataset: { areas: "" }, open: Boolean(st.areasOpen), ontoggle: (ev) => { st.areasOpen = ev.target.open; } },
+      h("summary", { class: "btn btn-sm btn-outline-secondary", title: "The areas marked on this sheet. Open to remove one." }, `Areas (${sheet.regions.length})`),
+      h("div", { class: "dw-layers-pop" },
+        h("div", { class: "small text-muted mb-1" }, "Areas marked on this sheet. Removing one puts its items back as they were: nothing about the items themselves changed."),
+        sheet.regions.map((r) => h("div", { class: "d-flex align-items-center gap-2 small mb-1", dataset: { area: r.regionId } },
+          badge(r.kind === "Subtotal" ? "Subtotal" : r.kind === "Exclude" ? "Left out" : "Count only", r.kind === "Exclude" ? "danger" : r.kind === "Subtotal" ? "primary" : "success"), h("span", { class: "text-break" }, what(r)),
+          h("button", { class: "btn btn-link btn-sm text-danger p-0 ms-auto", type: "button", disabled: !ctx.canChange, dataset: { removeArea: r.regionId }, onclick: () => removeArea(r) }, "Remove")))));
+  }
+
+  async function removeArea(region) {
+    if (await ctx.edit(() => ctx.api.del(`/jobs/${ctx.jobId}/regions/${region.regionId}`), { ok: "Area removed." })) { ctx.invalidate("sheets"); await refreshSheets(); }
   }
 
   function paintToolbarCount() {
@@ -708,11 +732,8 @@ export async function render(container, ctx) {
       h("h3", { class: "dw-h3" }, "Views"),
       sheet.views.length ? sheet.views.map((v) => h("div", { class: "small" }, `${v.title}: scale ${geo.scaleLabel(v.scaleRatio)}`)) : h("div", { class: "small text-muted" }, "None. Add views on the Setup tab."),
       h("h3", { class: "dw-h3" }, "Marked areas"),
-      sheet.regions.length ? sheet.regions.map((r) => h("div", { class: "d-flex align-items-center gap-2 small" }, badge(r.kind, r.kind === "Exclude" ? "danger" : "success"), r.reason || "",
-        h("button", {
-          class: "btn btn-link btn-sm text-danger p-0 ms-auto", type: "button", disabled: !ctx.canChange,
-          onclick: async () => { if (await ctx.edit(() => ctx.api.del(`/jobs/${ctx.jobId}/regions/${r.regionId}`), { ok: "Removed." })) await refreshSheets(); }
-        }, "Remove"))) : h("div", { class: "small text-muted" }, "None."),
+      sheet.regions.length ? sheet.regions.map((r) => h("div", { class: "d-flex align-items-center gap-2 small" }, badge(r.kind, r.kind === "Exclude" ? "danger" : r.kind === "Subtotal" ? "primary" : "success"), r.kind === "Subtotal" ? r.label : r.reason || "",
+        h("button", { class: "btn btn-link btn-sm text-danger p-0 ms-auto", type: "button", disabled: !ctx.canChange, onclick: () => removeArea(r) }, "Remove"))) : h("div", { class: "small text-muted" }, "None."),
       h("div", { class: "small text-muted mt-3" }, "Keys: J next, K previous, V verify, X reject, U undo, F fit, Esc stop a tool or leave full screen."));
     return wrap;
   }

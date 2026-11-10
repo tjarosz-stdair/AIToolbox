@@ -107,7 +107,7 @@ export function createState() {
   return {
     products: [],
     settings: { defaultWastePercent: 0, leftoverFlagPercent: 15, lines: {} },
-    violations: [], calls: [], lockHeld: false, fencing: 0,
+    violations: [], calls: [], lockHeld: false, fencing: 0, regionSeq: 0,
     job: { jobId: 1, publicId: "j1", name: "Whiteland Apartments", customerName: "Acme", projectName: "Phase 2", siteAddress: "1 Main St", ownerEmail: "owner@example.com", state: "Draft", completionVersion: 0, stateVersion: 3,
       reviewLevel: "Sensitive", baselineManualHours: null, createdUtc: iso, createdBy: "owner@example.com", updatedUtc: iso },
     members: [{ jobId: 1, userEmail: "owner@example.com", role: "Owner", addedUtc: iso, addedBy: "owner@example.com" }, { jobId: 1, userEmail: "ed@example.com", role: "Editor", addedUtc: iso, addedBy: "owner@example.com" }],
@@ -258,6 +258,12 @@ export function startServer(state = createState()) {
         };
         sheet.settings = { defaultWastePercent: state.settings.defaultWastePercent, leftoverFlagPercent: state.settings.leftoverFlagPercent };
         sheet.totals.push(...runTotals());
+        // Each subtotal area marked on a sheet shows its own copy of the lines, for the items inside it.
+        sheet.areaSubtotals = state.sheets.flatMap((sh) => sh.regions.filter((x) => x.kind === "Subtotal").map((x) => ({
+          regionId: x.regionId, label: x.label, sheetLabel: sh.sheetNumber,
+          totals: [{ ...sheet.totals[0], total: 12, knownPart: 12, isComplete: true, pendingBuildingTypes: [], proposedCount: 0 }]
+        })));
+        sheet.areaNotes = state.sheets.flatMap((sh) => sh.regions.map((x) => ({ regionId: x.regionId, kind: x.kind, label: x.label, reason: x.reason, sheetLabel: sh.sheetNumber, items: 3 })));
         return json(res, 200, sheet);
       }
       if (route === "/jobs/1/archive") return json(res, 200, { state: "Draft", canArchive: false, canRestore: false, archives: [], operations: [] });
@@ -359,7 +365,8 @@ export function startServer(state = createState()) {
       const b = bodyJson(); for (const s of state.sheets) for (const v of s.views) if (v.viewId === r[1]) Object.assign(v, { scaleRatio: b.ratio, scaleMethod: b.method, scaleSetBy: "owner@example.com" });
       return json(res, 200, { viewId: r[1], scaleRatio: b.ratio });
     }
-    if (method === "POST" && (r = m(/^\/jobs\/1\/sheets\/([^/]+)\/regions$/))) { const b = bodyJson(); const s = state.sheets.find((x) => x.sheetId === r[1]); const reg = { regionId: `rg${s.regions.length + 1}`, kind: b.kind, reason: b.reason, polygon: b.polygon }; s.regions.push(reg); return json(res, 201, reg); }
+    if (method === "POST" && (r = m(/^\/jobs\/1\/sheets\/([^/]+)\/regions$/))) { const b = bodyJson(); const s = state.sheets.find((x) => x.sheetId === r[1]); const reg = { regionId: `rg${++state.regionSeq}`, kind: b.kind, reason: b.reason, label: b.label ?? null, polygon: b.polygon }; s.regions.push(reg); return json(res, 201, reg); }
+    if (method === "DELETE" && (r = m(/^\/jobs\/1\/regions\/([^/]+)$/))) { let removed = false; for (const s of state.sheets) { const n = s.regions.length; s.regions = s.regions.filter((x) => x.regionId !== r[1]); removed ||= s.regions.length !== n; } return removed ? json(res, 200, { removed: true }) : err(res, 404, "not-found", "That region does not exist."); }
     if (method === "PATCH" && (r = m(/^\/jobs\/1\/sheets\/([^/]+)$/))) { const b = bodyJson(); const s = state.sheets.find((x) => x.sheetId === r[1]); for (const k of ["sheetNumber", "title", "kind", "inScope", "discipline"]) if (b[k] !== undefined && b[k] !== null) s[k] = b[k]; s.outOfScopeReason = s.inScope ? null : s.duplicateOf ? "Identical to another page already on this job" : s.discipline && !/^(mech|hvac$)/i.test(s.discipline) ? `Not mechanical (${s.discipline})` : "Left out by a person"; return json(res, 200, s); }
     if (method === "POST" && (r = m(/^\/jobs\/1\/files\/([^/]+)\/sheets$/))) { const b = bodyJson(); return json(res, 201, (b.sheets || []).map((x) => ({ ...x, sheetId: `n${x.pageNo}`, fileId: r[1], views: [], regions: [], inScope: true, kind: x.kind || "Plan" }))); }
     if (method === "PUT" && route === "/jobs/1/details") { const b = bodyJson(); Object.assign(state.job, { name: b.name || state.job.name, stateVersion: state.job.stateVersion + 1 }); return json(res, 200, state.job); }

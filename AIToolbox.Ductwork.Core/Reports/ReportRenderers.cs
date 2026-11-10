@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using AIToolbox.Ductwork.Core.Counting;
+using AIToolbox.Ductwork.Core.Drawings;
 using ClosedXML.Excel;
 
 namespace AIToolbox.Ductwork.Core.Reports;
@@ -56,6 +57,17 @@ internal static class ReportText
     /// <summary>The runs worth a second look, with the line they belong to. Empty when every run's packs are fine.</summary>
     public static IEnumerable<(TotalLine Line, RunPlan Run)> FlaggedRuns(ReportModel model) =>
         model.Sheet.Totals.SelectMany(t => t.Runs.Where(r => r.Flag != PackFlag.None).Select(r => (t, r)));
+
+    /// <summary>The heading of a subtotal area: its name and where it is. Its lines are the job totals' lines for the items inside it.</summary>
+    public static string AreaHeading(AreaSubtotal a) => $"Subtotal area: {a.Label} (sheet {a.SheetLabel}). These items are also in the job totals above.";
+
+    /// <summary>What a marked area did to the count, in words.</summary>
+    public static string AreaNoteText(AreaNote n) => n.Kind switch
+    {
+        RegionKind.Exclude => $"Area left out of the count on sheet {n.SheetLabel} ({n.Reason}): {n.Items} item(s) not counted.",
+        RegionKind.Include => $"Count-only area on sheet {n.SheetLabel}: {n.Items} item(s) outside it not counted.",
+        _ => $"Subtotal area \"{n.Label}\" on sheet {n.SheetLabel}: {n.Items} item(s) inside it."
+    };
 
     public static string Total(TotalLine total) => total.IsComplete ? Qty(total.Total!.Value) : $"TBD (at least {Qty(total.KnownPart)})";
 
@@ -214,7 +226,7 @@ public sealed class ExcelReportRenderer : IReportRenderer
             "Waste allowance", "Total with allowance (estimate)", "Product", "Packs (estimate)"];
         Header(sheet, 1, titles);
         var r = 2;
-        foreach (var t in model.Sheet.Totals)
+        void Line(TotalLine t, bool indent)
         {
             T(sheet.Cell(r, 1), t.Category);
             T(sheet.Cell(r, 2), t.Tag);
@@ -231,7 +243,31 @@ public sealed class ExcelReportRenderer : IReportRenderer
             if (t.WastePercent != 0 && t.CountedWithAllowance is { } withAllowance) N(sheet.Cell(r, 13), withAllowance); else T(sheet.Cell(r, 13), ReportText.WithAllowance(t));
             T(sheet.Cell(r, 14), ReportText.Product(t));
             if (t.Packs is { } packs) N(sheet.Cell(r, 15), packs); else T(sheet.Cell(r, 15), ReportText.Packs(t));
+            if (indent) sheet.Cell(r, 3).Style.Alignment.Indent = 2;
             r++;
+        }
+
+        foreach (var t in model.Sheet.Totals) Line(t, false);
+
+        // Each subtotal area: a named band, then the same lines indented under it.
+        foreach (var area in model.Sheet.AreaSubtotals)
+        {
+            r++;
+            T(sheet.Cell(r, 1), ReportText.AreaHeading(area));
+            sheet.Range(r, 1, r, titles.Length).Style.Font.Bold = true;
+            sheet.Range(r, 1, r, titles.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#e8f0fb");
+            r++;
+            if (area.Totals.Count == 0) { T(sheet.Cell(r, 3), "Nothing counted inside this area."); r++; }
+            foreach (var t in area.Totals) Line(t, true);
+        }
+
+        if (model.Sheet.AreaNotes.Count > 0)
+        {
+            r += 2;
+            T(sheet.Cell(r, 1), "Areas marked on the drawings");
+            sheet.Cell(r, 1).Style.Font.Bold = true;
+            r++;
+            foreach (var n in model.Sheet.AreaNotes) { T(sheet.Cell(r, 1), ReportText.AreaNoteText(n)); r++; }
         }
 
         // Runs whose packs deserve a second look, with whether a person has accepted them.
@@ -368,7 +404,7 @@ public sealed class HtmlReportRenderer : IReportRenderer
         sb.Append($"<title>Count sheet: {E(j.Name)}</title><style>");
         sb.Append("@page{size:landscape;margin:12mm}body{font:12px/1.4 Segoe UI,Arial,sans-serif;color:#1b2430;margin:16px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:22px 0 6px}");
         sb.Append("table{border-collapse:collapse;width:100%;margin-bottom:8px}th,td{border:1px solid #c9d1da;padding:3px 6px;text-align:left;vertical-align:top}th{background:#e8eef4}");
-        sb.Append("td.n{text-align:right;font-variant-numeric:tabular-nums}tr.block td{background:#f4f6f8;font-weight:600}.final{color:#146c2e;font-weight:700}.notfinal{color:#a11;font-weight:700}.muted{color:#5b6773}");
+        sb.Append("td.n{text-align:right;font-variant-numeric:tabular-nums}tr.block td{background:#f4f6f8;font-weight:600}tr.area td{background:#e8f0fb;font-weight:600}tr.indent td:nth-child(3){padding-left:1.6rem}.final{color:#146c2e;font-weight:700}.notfinal{color:#a11;font-weight:700}.muted{color:#5b6773}");
         sb.Append("thead{display:table-header-group}tr{page-break-inside:avoid}</style></head><body>");
 
         sb.Append($"<h1>Ductwork count sheet: {E(j.Name)}</h1>");
@@ -394,9 +430,24 @@ public sealed class HtmlReportRenderer : IReportRenderer
         sb.Append("</tbody></table><h2>Job totals</h2><table><thead><tr>");
         foreach (var t in new[] { "Category", "Tag", "Description", "Size", "Manufacturer", "Model", "Part code", "Unit", "Total", "Held up by", "Not yet verified", "Waste allowance", "Total with allowance (estimate)", "Product", "Packs (estimate)" }) sb.Append($"<th>{t}</th>");
         sb.Append("</tr></thead><tbody>");
-        foreach (var t in model.Sheet.Totals)
-            sb.Append($"<tr><td>{E(t.Category)}</td><td>{E(t.Tag)}</td><td>{E(t.Type)}</td><td>{E(t.Size)}</td><td>{E(t.Manufacturer)}</td><td>{E(t.Model)}</td><td>{E(t.CustomerPartCode)}</td><td>{t.Unit}</td><td class=\"n\">{E(ReportText.Total(t))}</td><td>{E(string.Join(", ", t.PendingBuildingTypes))}</td><td class=\"n\">{t.ProposedCount}</td><td class=\"n\">{E(ReportText.Waste(t))}</td><td class=\"n\">{E(ReportText.WithAllowance(t))}</td><td>{E(ReportText.Product(t))}</td><td class=\"n\">{E(ReportText.Packs(t))}</td></tr>");
+        void HtmlLine(TotalLine t, bool indent) =>
+            sb.Append($"<tr{(indent ? " class=\"indent\"" : "")}><td>{E(t.Category)}</td><td>{E(t.Tag)}</td><td>{E(t.Type)}</td><td>{E(t.Size)}</td><td>{E(t.Manufacturer)}</td><td>{E(t.Model)}</td><td>{E(t.CustomerPartCode)}</td><td>{t.Unit}</td><td class=\"n\">{E(ReportText.Total(t))}</td><td>{E(string.Join(", ", t.PendingBuildingTypes))}</td><td class=\"n\">{t.ProposedCount}</td><td class=\"n\">{E(ReportText.Waste(t))}</td><td class=\"n\">{E(ReportText.WithAllowance(t))}</td><td>{E(ReportText.Product(t))}</td><td class=\"n\">{E(ReportText.Packs(t))}</td></tr>");
+        foreach (var t in model.Sheet.Totals) HtmlLine(t, false);
+        foreach (var area in model.Sheet.AreaSubtotals)
+        {
+            sb.Append($"<tr class=\"area\"><td colspan=\"15\">{E(ReportText.AreaHeading(area))}</td></tr>");
+            if (area.Totals.Count == 0) sb.Append("<tr class=\"indent\"><td></td><td></td><td colspan=\"13\">Nothing counted inside this area.</td></tr>");
+            foreach (var t in area.Totals) HtmlLine(t, true);
+        }
+
         sb.Append("</tbody></table>");
+        if (model.Sheet.AreaNotes.Count > 0)
+        {
+            sb.Append("<h3>Areas marked on the drawings</h3><ul>");
+            foreach (var n in model.Sheet.AreaNotes) sb.Append($"<li>{E(ReportText.AreaNoteText(n))}</li>");
+            sb.Append("</ul>");
+        }
+
         var flaggedRuns = ReportText.FlaggedRuns(model).ToList();
         if (flaggedRuns.Count > 0)
         {

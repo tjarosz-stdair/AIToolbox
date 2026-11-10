@@ -5,7 +5,7 @@
 
 import { h, clear, badge, titleCase, fmtQty, fmtBytes, fmtDate, toCsv, download, toast } from "./util.js";
 import { countSheetBlockers } from "./model.js";
-import { allowanceText, flagKind, flagText, flagTone, flaggedRunRows, packsText, parsePacks, parseWaste, totalsCsvRows, unacknowledgedFlags } from "./count-model.js";
+import { areaCsvRows, areaNoteText, allowanceText, flagKind, flagText, flagTone, flaggedRunRows, packsText, parsePacks, parseWaste, totalsCsvRows, unacknowledgedFlags } from "./count-model.js";
 import { chosenProductId, productSelect } from "./products-ui.js";
 import { NEW_PRODUCT } from "./products-model.js";
 
@@ -121,7 +121,8 @@ function totals(ctx, sheet, products, repaint) {
     save(() => ctx.api.post(`/jobs/${ctx.jobId}/products/assign`, { entityIds: t.entityIds, productId }), productId === null ? "Product taken off." : "Product chosen.");
   };
 
-  const rows = sheet.totals.flatMap((t) => {
+  // One line of totals. In a subtotal area it is the same line, indented under the area's name; `scope` keeps each copy's open/closed run list apart.
+  const lineRows = (t, scope = "", indent = false) => {
     const wasteBox = box(t.wasteIsDefault ? "" : String(t.wastePercent), `Waste allowance for ${t.type} ${t.size || ""}`, (text) => {
       const r = parseWaste(text);
       if (r.error) { toast(r.error, "error"); repaint(); return; }
@@ -131,8 +132,8 @@ function totals(ctx, sheet, products, repaint) {
     productBox.disabled = !can;
     productBox.addEventListener("change", () => { if (productBox.value !== NEW_PRODUCT) assign(t, chosenProductId(productBox)); });
 
-    const main = h("tr", { dataset: { totalLine: t.lineKey } },
-      h("td", {}, t.type), h("td", {}, t.size || ""), h("td", {}, t.tag || ""),
+    const main = h("tr", { dataset: { totalLine: t.lineKey, ...(scope ? { area: scope } : {}) } },
+      h("td", { class: indent ? "dw-indent" : "" }, t.type), h("td", {}, t.size || ""), h("td", {}, t.tag || ""),
       h("td", { class: "text-end" }, t.isComplete ? h("strong", {}, `${fmtQty(t.total)} ${t.unit}`) : h("span", {}, h("span", { class: "text-muted" }, `TBD (at least ${fmtQty(t.knownPart)} ${t.unit})`))),
       h("td", {}, h("div", { class: "d-flex align-items-center gap-1" }, wasteBox, "%")),
       h("td", { class: "text-end" }, allowanceText(t) || h("span", { class: "text-muted" }, "")),
@@ -145,12 +146,21 @@ function totals(ctx, sheet, products, repaint) {
     const runRows = t.runs.map((r) => runRow(ctx, r, t, can, save));
     const flagged = t.runs.filter((r) => flagKind(r)).length;
     const detail = h("tr", { class: "dw-runs-row" }, h("td", { colspan: 9 },
-      h("details", { open: openLines.has(t.lineKey), ontoggle: (ev) => { if (ev.target.open) openLines.add(t.lineKey); else openLines.delete(t.lineKey); }, dataset: { runs: t.lineKey } },
+      h("details", { open: openLines.has(scope + t.lineKey), ontoggle: (ev) => { if (ev.target.open) openLines.add(scope + t.lineKey); else openLines.delete(scope + t.lineKey); }, dataset: { runs: t.lineKey } },
         h("summary", { class: "small" }, `${t.runs.length} traced run${t.runs.length === 1 ? "" : "s"}${flagged ? `, ${flagged} flagged` : ""}: packs for each`),
         h("table", { class: "table table-sm dw-runtable mt-1" },
           h("thead", {}, h("tr", {}, ["Building type", "Length", "Packs", "Left over", ""].map((x, i) => h("th", { class: i === 1 || i === 2 ? "text-end" : "" }, x)))), h("tbody", {}, runRows)))));
     return [main, detail];
-  });
+  };
+
+  const rows = sheet.totals.flatMap((t) => lineRows(t));
+  // Each subtotal area: a named band, then the same lines for the items inside it. Those items are in the job totals above as well.
+  for (const area of sheet.areaSubtotals || []) {
+    rows.push(h("tr", { class: "dw-area-band", dataset: { areaBand: area.regionId } }, h("td", { colspan: 9 },
+      h("strong", {}, `Subtotal area: ${area.label}`), ` (sheet ${area.sheetLabel}). `, h("span", { class: "text-muted" }, "These items are also in the job totals above."))));
+    if (!area.totals.length) rows.push(h("tr", {}, h("td", { colspan: 9, class: "dw-indent text-muted small" }, "Nothing counted inside this area.")));
+    for (const t of area.totals) rows.push(...lineRows(t, area.regionId + "|", true));
+  }
 
   return h("div", { class: "dw-card", dataset: { totals: "" } },
     h("h3", {}, "Job totals"),
@@ -158,6 +168,7 @@ function totals(ctx, sheet, products, repaint) {
     h("div", { class: "d-flex flex-wrap align-items-center gap-3 mb-2 dw-noprint" },
       h("label", { class: "d-flex align-items-center gap-1 small" }, "Default waste allowance", defaultBox, "%"),
       h("label", { class: "d-flex align-items-center gap-1 small" }, "Warn when more than", flagBox, "% of the last pack is left over")),
+    (sheet.areaNotes || []).length ? h("ul", { class: "small text-muted", dataset: { areaNotes: "" } }, sheet.areaNotes.map((n) => h("li", {}, areaNoteText(n)))) : null,
     unseen ? h("div", { class: "alert alert-warning py-1 px-2 small", dataset: { unseenFlags: "" } }, h("span", { class: "dw-flag dw-flag-leftover" }, "▲"), ` ${unseen} run${unseen === 1 ? "" : "s"} with a pack flag nobody has looked at.`) : null,
     h("div", { class: "table-responsive" }, h("table", { class: "table table-sm dw-counttable align-middle" },
       h("thead", {}, h("tr", {}, ["Item", "Size", "Tag", "Total", "Waste", "With allowance", "Product", "Packs", "Holding it up"].map((t, i) => h("th", { class: i === 3 || i === 5 || i === 7 ? "text-end" : "" }, t)))),
@@ -213,6 +224,7 @@ function csv(ctx, sheet) {
   rows.push([]);
   rows.push(["Job totals"]);
   rows.push(...totalsCsvRows(sheet));
+  rows.push(...areaCsvRows(sheet));
   const flagged = flaggedRunRows(sheet);
   if (flagged.length) {
     rows.push([]);

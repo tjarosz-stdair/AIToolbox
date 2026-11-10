@@ -25,6 +25,9 @@ public sealed record CountSettings(decimal DefaultWastePercent, decimal Leftover
 /// <summary>What the count sheet needs beyond items and building types: the job's products and its settings.</summary>
 public sealed record CountContext(IReadOnlyDictionary<long, JobProductRecord> Products, CountSettings Settings)
 {
+    /// <summary>The areas marked on the job's sheets: left out, count-only, and subtotal areas.</summary>
+    public IReadOnlyList<AreaMark> Areas { get; init; } = [];
+
     public static readonly CountContext Empty = new(new Dictionary<long, JobProductRecord>(), CountSettings.Standard);
 }
 

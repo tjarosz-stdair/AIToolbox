@@ -14,7 +14,8 @@ public enum ScaleMethod { Stated, Calibrated }
 
 public enum ViewExtraction { Geometry, LabelCount, Schedule, Vision, Manual }
 
-public enum RegionKind { Include, Exclude }
+/// <summary>Exclude leaves what is inside out of the count; Include counts only what is inside (on that sheet); Subtotal changes nothing but gives the area its own named subtotal on the count sheet.</summary>
+public enum RegionKind { Include, Exclude, Subtotal }
 
 /// <summary>One page of a drawing file, as found by whoever read the file.</summary>
 public sealed record NewSheet
@@ -104,6 +105,8 @@ public sealed record SheetRegionRecord
     public long SheetId { get; init; }
     public RegionKind Kind { get; init; }
     public string? Reason { get; init; }
+    /// <summary>The area's name, for a subtotal area ("Kitchen").</summary>
+    public string? Label { get; init; }
     public required string PolygonJson { get; init; }
     public required string CreatedBy { get; init; }
     public DateTime CreatedUtc { get; init; }
@@ -159,6 +162,10 @@ public sealed class SheetRepository
         await using var connection = await _open(cancellationToken);
         return await ListAsync(connection, null, "WHERE s.JobId = @j", cancellationToken, ("@j", jobId));
     }
+
+    /// <summary>The sheets of a job with their views and regions, read inside a caller's transaction (the count sheet reads areas this way).</summary>
+    internal static async Task<IReadOnlyList<SheetRecord>> ListForJobAsync(SqlConnection c, SqlTransaction tx, long jobId, CancellationToken ct) =>
+        await ListAsync(c, tx, "WHERE s.JobId = @j", ct, ("@j", jobId));
 
     public async Task<SheetRecord?> GetAsync(long sheetId, CancellationToken cancellationToken = default)
     {
@@ -472,19 +479,22 @@ public sealed class SheetRepository
     // ------------------------------------------------------------------ regions
 
     public Task<SheetRegionRecord> AddRegionAsync(long sheetId, RegionKind kind, string? reason, IReadOnlyList<double[]> polygon, EditToken editToken, AuditContext context,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default, string? label = null) =>
         InSheetAsync(sheetId, context, cancellationToken, editToken, async (t, sheet) =>
         {
             t.RequireEditable();
             var why = Clean(reason, 300);
+            var name = Clean(label, 100);
             if (kind == RegionKind.Exclude && why is null) throw new JobRuleViolationException("Leaving an area out needs a reason, so it can be explained later.");
+            if (kind == RegionKind.Subtotal && name is null) throw new JobRuleViolationException("A subtotal area needs a name, so it can be told apart on the count sheet.");
+            if (kind != RegionKind.Subtotal) name = null;
 
             var id = await ScalarAsync(t,
-                "INSERT INTO ductwork.SheetRegion (JobId, SheetId, Kind, Reason, PolygonJson, CreatedBy) OUTPUT INSERTED.SheetRegionId VALUES (@j, @s, @k, @r, @p, @by);",
-                ("@j", sheet.JobId), ("@s", sheetId), ("@k", kind.ToString()), ("@r", why), ("@p", PolygonJson(polygon, sheet)), ("@by", JobRepository.Actor(context)));
+                "INSERT INTO ductwork.SheetRegion (JobId, SheetId, Kind, Reason, Label, PolygonJson, CreatedBy) OUTPUT INSERTED.SheetRegionId VALUES (@j, @s, @k, @r, @l, @p, @by);",
+                ("@j", sheet.JobId), ("@s", sheetId), ("@k", kind.ToString()), ("@r", why), ("@l", name), ("@p", PolygonJson(polygon, sheet)), ("@by", JobRepository.Actor(context)));
             var region = (await ReadRegionsAsync(t.Connection, t.Transaction, "WHERE r.SheetRegionId = @id", t.Token, ("@id", id))).Single();
-            await t.AuditAtCurrentVersionAsync(new AuditEntry("sheets", "region.added", $"{(kind == RegionKind.Exclude ? "Excluded" : "Marked for inclusion")} an area on sheet {Label(sheet)}.",
-                "SheetRegion", region.PublicId.ToString("D"), null, JobRepository.Json(new() { ["kind"] = kind.ToString(), ["reason"] = why })));
+            await t.AuditAtCurrentVersionAsync(new AuditEntry("sheets", "region.added", (kind == RegionKind.Subtotal ? $"Marked a subtotal area ({name}) on sheet {Label(sheet)}." : $"{(kind == RegionKind.Exclude ? "Excluded" : "Marked for inclusion")} an area on sheet {Label(sheet)}."),
+                "SheetRegion", region.PublicId.ToString("D"), null, JobRepository.Json(new() { ["kind"] = kind.ToString(), ["reason"] = why, ["label"] = name })));
             return region;
         });
 
@@ -682,7 +692,7 @@ public sealed class SheetRepository
         await using var command = c.CreateCommand();
         command.Transaction = tx;
         command.CommandText =
-            "SELECT r.SheetRegionId, r.PublicId, r.JobId, r.SheetId, r.Kind, r.Reason, r.PolygonJson, r.CreatedBy, r.CreatedUtc FROM ductwork.SheetRegion r " + where;
+            "SELECT r.SheetRegionId, r.PublicId, r.JobId, r.SheetId, r.Kind, r.Reason, r.PolygonJson, r.CreatedBy, r.CreatedUtc, r.Label FROM ductwork.SheetRegion r " + where;
         foreach (var (name, value) in args) JobRepository.P(command, name, value);
         var list = new List<SheetRegionRecord>();
         await using var r2 = await command.ExecuteReaderAsync(ct);
@@ -690,7 +700,8 @@ public sealed class SheetRepository
             list.Add(new SheetRegionRecord
             {
                 SheetRegionId = r2.GetInt64(0), PublicId = r2.GetGuid(1), JobId = r2.GetInt64(2), SheetId = r2.GetInt64(3), Kind = Enum.Parse<RegionKind>(r2.GetString(4)),
-                Reason = r2.IsDBNull(5) ? null : r2.GetString(5), PolygonJson = r2.GetString(6), CreatedBy = r2.GetString(7), CreatedUtc = r2.GetDateTime(8)
+                Reason = r2.IsDBNull(5) ? null : r2.GetString(5), PolygonJson = r2.GetString(6), CreatedBy = r2.GetString(7), CreatedUtc = r2.GetDateTime(8),
+                Label = r2.IsDBNull(9) ? null : r2.GetString(9)
             });
         return list;
     }

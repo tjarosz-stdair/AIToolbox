@@ -56,11 +56,29 @@ export function packsText(t) {
 }
 
 /** The rows of the totals in the CSV, with the allowance and packs beside the count. */
-export function totalsCsvRows(sheet) {
+export function totalsCsvRows(sheet, totals = sheet.totals) {
   const rows = [["Item", "Size", "Tag", "Unit", "Total", "Complete", "Waste %", "Total with allowance (estimate)", "Product", "Packs (estimate)"]];
-  for (const t of sheet.totals || [])
+  for (const t of totals || [])
     rows.push([t.type, t.size ?? "", t.tag ?? "", t.unit, t.isComplete ? t.total : "TBD", t.isComplete ? "yes" : "no", t.wastePercent || "", t.wastePercent ? (t.countedWithAllowance ?? "TBD") : "", t.productName ?? "", t.productName ? (t.packs ?? "TBD") : ""]);
   return rows;
+}
+
+/** Each subtotal area in the CSV: its name, then the same columns as the job totals. */
+export function areaCsvRows(sheet) {
+  const rows = [];
+  for (const a of sheet.areaSubtotals || []) {
+    rows.push([]);
+    rows.push([`Subtotal area: ${a.label} (sheet ${a.sheetLabel}). These items are also in the job totals above.`]);
+    rows.push(...totalsCsvRows(sheet, a.totals));
+  }
+  return rows;
+}
+
+/** What a marked area did to the count, in words. */
+export function areaNoteText(n) {
+  if (n.kind === "Exclude") return `Area left out of the count on sheet ${n.sheetLabel} (${n.reason}): ${n.items} item${n.items === 1 ? "" : "s"} not counted.`;
+  if (n.kind === "Include") return `Count-only area on sheet ${n.sheetLabel}: ${n.items} item${n.items === 1 ? "" : "s"} outside it not counted.`;
+  return `Subtotal area "${n.label}" on sheet ${n.sheetLabel}: ${n.items} item${n.items === 1 ? "" : "s"} inside it.`;
 }
 
 /** Runs with a flag, one row each, for the CSV. */

@@ -88,6 +88,14 @@ Design point to settle with the end user: because out-of-scope sheets are hidden
 - Worker health alerting and per-task caps.
 - Calibration loader (scale per view) once measurement exists.
 
+## 3b. Marked areas (done, local)
+
+- **Areas now do something.** Before this, "Leave this area out" and "Count only this area" were drawn and stored but nothing read them: they never changed a count. Now the count sheet reads them. An item completely inside a left-out area (a run: the point halfway along it) is counted as Excluded while the area exists, and counts again when the area is removed. On a sheet with a count-only area, items not completely inside one are left out; other sheets are untouched. Leaving out wins over count-only. Undecided and factory-furnished items are never touched. No item is edited: it is computed, so removing the area undoes it.
+- **Subtotal areas** (third option in Mark area, migration 0019, needs a name): the same lines as the job totals for the items inside the area, multiplied out by building type as usual, shown as an indented, named group under the totals on the Count sheet, CSV, Excel, HTML and PDF. The items are also in the job totals: it is a part of the whole. An unconfirmed multiplier makes the area's line to be determined, like any other.
+- **Removing an area:** an Areas (n) control in the Review toolbar lists the areas on the sheet with Remove (the old list only showed in the Details pane while nothing was selected). Subtotal areas show their name on the sheet.
+- The Count sheet has an "Areas marked on the drawings" note under the totals saying how many items each area left out or contains, so a left-out item is never quietly missing.
+- Not done: clicking an area on the sheet to select it; editing an area's name or outline (remove and redraw); an item that straddles an area edge is deliberately in none.
+
 ## 4. Not to be touched meanwhile
 
 - The Lex plan set stays the untouched holdout: never used for gold, evaluation or tuning.

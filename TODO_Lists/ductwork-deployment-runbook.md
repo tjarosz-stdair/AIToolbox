@@ -51,7 +51,7 @@ Steps 2 and 3 can be done before the new app is deployed. The migrations only ad
 
 ### 3.1 Apply the schema (once, on purpose)
 
-The schema is 18 migrations (`ductwork` schema, tables only: no stored procedures, functions or views). They are additive and checksummed; applying
+The schema is 19 migrations (`ductwork` schema, tables only: no stored procedures, functions or views). They are additive and checksummed; applying
 them twice is safe, and changing an applied migration is refused.
 
 From a machine with the repository and a login that can create objects in the database:
@@ -67,7 +67,7 @@ It prints which migrations it applied. `evalcli` never prints the connection str
 
 Take a backup first. Rolling back means restoring it: migrations have no "down".
 
-**Migrations 0016 (duct runs), 0017 (job products) and 0018 (count settings) must be applied before the web build that uses them is deployed.** The new build reads new columns on `ductwork.Entity` (`PathJson`, `PacksOverride`, `PackFlagAck`, `JobProductId`) and new tables (`ductwork.JobProduct`, `ductwork.JobCountSetting`, `ductwork.TotalLineSetting`), so running it against a database without 0016 breaks every item list. The older build is unaffected by either (additive; the only other change widens one CHECK to allow the revision action `Rescaled`), so apply the migration first, then publish.
+**Migrations 0016 (duct runs), 0017 (job products), 0018 (count settings) and 0019 (subtotal areas) must be applied before the web build that uses them is deployed.** The new build reads new columns on `ductwork.Entity` (`PathJson`, `PacksOverride`, `PackFlagAck`, `JobProductId`) and new tables (`ductwork.JobProduct`, `ductwork.JobCountSetting`, `ductwork.TotalLineSetting`), so running it against a database without 0016 breaks every item list. The older build is unaffected by either (additive; the only other change widens one CHECK to allow the revision action `Rescaled`), so apply the migration first, then publish. 0019 adds `ductwork.SheetRegion.Label` and the kind `Subtotal` (the Kind column is widened from 7 to 10 characters and its CHECKs are dropped and re-created, so existing rows are unchanged); the new build reads `Label` when it lists sheets and builds the count sheet, so it fails the same way without 0019.
 
 ### 3.2 Give the app's login the grants it needs
 

@@ -148,6 +148,17 @@ public class SheetApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabase
         var withEverything = (await RunAsync(() => _h.SheetsApi(Viewer, NewTab()).List(job, default))).Body[0];
         Assert.Equal((1, 1), (withEverything.GetProperty("views").GetArrayLength(), withEverything.GetProperty("regions").GetArrayLength()));
 
+        // A subtotal area needs a name, keeps it, and shows it on the sheet; every area can be removed again.
+        var nameless = await RunAsync(() => api().AddRegion(job, sheet, new AddRegionRequest("Subtotal", null, Square), default));
+        Assert.Equal((422, "rule"), (nameless.Status, nameless.Code));
+        var kitchen = await RunAsync(() => api().AddRegion(job, sheet, new AddRegionRequest("Subtotal", null, Square, "Kitchen"), default));
+        Assert.Equal((201, "Subtotal", "Kitchen"), (kitchen.Status, kitchen["kind"].GetString(), kitchen["label"].GetString()));
+        var listed = (await RunAsync(() => _h.SheetsApi(Viewer, NewTab()).List(job, default))).Body[0].GetProperty("regions");
+        Assert.Equal(2, listed.GetArrayLength());   // the legend area and the kitchen
+        Assert.Contains(listed.EnumerateArray(), r => r.GetProperty("label").GetString() == "Kitchen");
+        Assert.True((await RunAsync(() => api().RemoveRegion(job, kitchen["regionId"].GetGuid(), default)))["removed"].GetBoolean());
+        Assert.Equal(404, (await RunAsync(() => api().RemoveRegion(job, kitchen["regionId"].GetGuid(), default))).Status);
+
         Assert.True((await RunAsync(() => api().RemoveRegion(job, region["regionId"].GetGuid(), default)))["removed"].GetBoolean());
         Assert.True((await RunAsync(() => api().DeleteView(job, viewId, default)))["deleted"].GetBoolean());
     }

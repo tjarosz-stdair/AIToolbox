@@ -123,7 +123,7 @@ public sealed record UpdateViewRequest(string? Title, string? Floor, string? Typ
 
 public sealed record SetScaleRequest(double Ratio, string? Method, System.Text.Json.JsonElement? Calibration);
 
-public sealed record AddRegionRequest(string? Kind, string? Reason, double[][]? Polygon);
+public sealed record AddRegionRequest(string? Kind, string? Reason, double[][]? Polygon, string? Label = null);
 
 public sealed record WorkerSheetsRequest(string? WorkerName, Guid FileId, SheetBody[]? Sheets);
 

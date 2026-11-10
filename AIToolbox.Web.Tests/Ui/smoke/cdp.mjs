@@ -136,6 +136,14 @@ export class Session {
     await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
   }
 
+  /** Presses at one point, drags to another with real mouse events, and lets go: how a rectangle is drawn on the sheet. */
+  async dragAt(x0, y0, x1, y1) {
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x0, y: y0 });
+    await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x: x0, y: y0, button: "left", clickCount: 1 });
+    for (let i = 1; i <= 6; i++) await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x0 + ((x1 - x0) * i) / 6, y: y0 + ((y1 - y0) * i) / 6, button: "left", buttons: 1 });
+    await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x1, y: y1, button: "left", clickCount: 1 });
+  }
+
   async press(key) {
     const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
     await this.send("Input.dispatchKeyEvent", { type: "keyDown", key, code, text: key.length === 1 ? key : undefined });

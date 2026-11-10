@@ -1,4 +1,5 @@
 using AIToolbox.Ductwork.Contracts;
+using AIToolbox.Ductwork.Core.Drawings;
 using Microsoft.Data.SqlClient;
 
 namespace AIToolbox.Ductwork.Core.Counting;
@@ -116,6 +117,10 @@ public sealed record CountSheet
     public required IReadOnlyList<TotalLine> Totals { get; init; }
     public required IReadOnlyList<OpenItem> OpenItems { get; init; }
     public IReadOnlyList<string> UnconfirmedBuildingTypes { get; init; } = [];
+    /// <summary>The same lines as <see cref="Totals"/> for the items inside each subtotal area. These items are in the job totals too: an area subtotal is a part of the whole, not a separate count.</summary>
+    public IReadOnlyList<AreaSubtotal> AreaSubtotals { get; init; } = [];
+    /// <summary>What each marked area did to the count, so a left-out item is explained.</summary>
+    public IReadOnlyList<AreaNote> AreaNotes { get; init; } = [];
     public CountSheetSettings Settings { get; init; } = new(0m, CountSettings.StandardLeftoverFlagPercent);
 
     /// <summary>Questions nobody has answered yet. The sheet is not final while any is open, because the answer could change a count.</summary>
@@ -153,6 +158,59 @@ public static class CountSheetBuilder
     public static CountSheet Build(long jobId, IReadOnlyList<BuildingTypeRecord> buildingTypes, IReadOnlyList<EntityRecord> entities, CountContext? context = null)
     {
         context ??= CountContext.Empty;
+        if (context.Areas.Count == 0) return BuildCore(jobId, buildingTypes, entities, context);
+
+        // Areas change what is counted without changing any item: an item inside a left-out area (or outside the count-only area of its sheet)
+        // is counted as Excluded while the mark exists, and counts again if the mark is removed.
+        var (effective, notes) = ApplyAreas(entities, context.Areas);
+        var sheet = BuildCore(jobId, buildingTypes, effective, context);
+        var subtotals = new List<AreaSubtotal>();
+        foreach (var area in context.Areas.Where(a => a.Kind == RegionKind.Subtotal))
+        {
+            var inside = effective.Where(e => AreaGeometry.IsInside(e, area)).ToList();
+            subtotals.Add(new AreaSubtotal(area.RegionId, area.Label ?? "Area", area.SheetLabel, BuildCore(jobId, buildingTypes, inside, context).Totals));
+        }
+
+        return sheet with { AreaSubtotals = subtotals, AreaNotes = notes };
+    }
+
+    private static (List<EntityRecord> Effective, List<AreaNote> Notes) ApplyAreas(IReadOnlyList<EntityRecord> entities, IReadOnlyList<AreaMark> areas)
+    {
+        var counted = new Dictionary<Guid, int>();
+        var effective = new List<EntityRecord>(entities.Count);
+        foreach (var e in entities)
+        {
+            var current = e;
+            if (e.Disposition == Disposition.Included && e.ReviewStatus != ReviewStatus.Rejected)
+            {
+                var leftOut = areas.FirstOrDefault(a => a.Kind == RegionKind.Exclude && AreaGeometry.IsInside(e, a));
+                if (leftOut is not null)
+                {
+                    current = e with { Disposition = Disposition.Excluded, DispositionReason = $"Inside an area left out of the count: {leftOut.Reason}" };
+                    counted[leftOut.RegionId] = counted.GetValueOrDefault(leftOut.RegionId) + 1;
+                }
+                else
+                {
+                    // Count-only: on a sheet that has one, whatever is not completely inside one is left out. Items not on any sheet are not touched.
+                    var onIncludedSheet = areas.Where(a => a.Kind == RegionKind.Include && AreaGeometry.OnSheet(e, a)).ToList();
+                    if (onIncludedSheet.Count > 0 && !onIncludedSheet.Any(a => AreaGeometry.IsInside(e, a)))
+                    {
+                        current = e with { Disposition = Disposition.Excluded, DispositionReason = "Outside the area marked to count only" };
+                        foreach (var a in onIncludedSheet) counted[a.RegionId] = counted.GetValueOrDefault(a.RegionId) + 1;
+                    }
+                }
+            }
+
+            effective.Add(current);
+        }
+
+        var notes = areas.Select(a => new AreaNote(a.RegionId, a.Kind, a.Label, a.Reason, a.SheetLabel,
+            a.Kind == RegionKind.Subtotal ? effective.Count(e => e.ReviewStatus != ReviewStatus.Rejected && AreaGeometry.IsInside(e, a)) : counted.GetValueOrDefault(a.RegionId))).ToList();
+        return (effective, notes);
+    }
+
+    private static CountSheet BuildCore(long jobId, IReadOnlyList<BuildingTypeRecord> buildingTypes, IReadOnlyList<EntityRecord> entities, CountContext context)
+    {
         var types = buildingTypes.ToDictionary(b => b.BuildingTypeId);
         var blocks = new List<CountBlock>();
         var open = new List<OpenItem>();
@@ -369,8 +427,10 @@ public sealed class CountSheetRepository
         var findings = await FindingRepository.ListOpenAsync(connection, tx, jobId, cancellationToken);
         var products = await JobProductRepository.ListAsync(connection, tx, jobId, cancellationToken);
         var settings = await CountSettingsRepository.ReadAsync(connection, tx, jobId, cancellationToken);
+        var sheets = await SheetRepository.ListForJobAsync(connection, tx, jobId, cancellationToken);
         await tx.CommitAsync(cancellationToken);
-        return CountSheetBuilder.Build(jobId, types, entities, new CountContext(products.ToDictionary(p => p.ProductId), settings)) with
+        var areas = sheets.SelectMany(s => s.Regions.Select(r => AreaMark.Of(s, r))).ToList();
+        return CountSheetBuilder.Build(jobId, types, entities, new CountContext(products.ToDictionary(p => p.ProductId), settings) { Areas = areas }) with
         {
             OpenFindings = findings.Select(f => new OpenFinding(f.PublicId, f.Kind, f.Question, f.Item)).ToList()
         };

@@ -443,6 +443,43 @@ try {
     if ((await sheetNow()).outOfScopeReason) throw new Error("A sheet that is included again still has a reason for being left out.");
   });
 
+  await step("an area is marked on the sheet as a named subtotal, is listed in the toolbar, and appears on the count sheet", async () => {
+    await tab("review", "To review");
+    await s.waitFor("!!document.querySelector('.dw-viewport')", 8000, "the sheet");
+    await s.click("button[title^='Drag a rectangle to subtotal']");
+    await s.waitFor("document.querySelector('.dw-toolhint')", 4000, "the area tool");
+    const vp = await s.eval("(() => { const r = document.querySelector('.dw-viewport').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+    await s.dragAt(vp.x - 60, vp.y - 40, vp.x + 60, vp.y + 40);
+    await s.waitFor("document.querySelector('.dw-dialog')", 5000, "the Mark an area dialog");
+    // Subtotal is the first choice, its name box is showing and the reason box is not.
+    const shown = await s.eval("(() => { const n = document.querySelector('[data-area-name]'); return [!n.closest('[hidden]'), document.querySelector('.dw-dialog select').value]; })()");
+    if (!shown[0] || shown[1] !== "Subtotal") throw new Error("The dialog does not start on Subtotal with its name box showing: " + JSON.stringify(shown));
+    // Saving without a name is refused.
+    await s.eval("[...document.querySelectorAll('.dw-dialog button')].find((b) => b.textContent.trim() === 'Save').click()");
+    await s.waitFor("document.querySelector('.dw-dialog')?.innerText.includes('Give the area a name')", 3000, "the missing-name message");
+    await s.eval("(() => { const i = document.querySelector('[data-area-name]'); i.focus(); i.value = 'Kitchen'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await s.eval("[...document.querySelectorAll('.dw-dialog button')].find((b) => b.textContent.trim() === 'Save').click()");
+    await s.waitFor("!!document.querySelector('[data-areas] summary')", 8000, "the Areas control");
+    await s.eval("document.querySelector('[data-areas] summary').click()");
+    await s.waitFor("document.querySelector('[data-areas]').innerText.includes('Subtotal: Kitchen')", 4000, "the area in the list");
+    await tab("count", "Subtotal area: Kitchen", "These items are also in the job totals above", "Subtotal area \"Kitchen\" on sheet");
+    const indented = await s.eval("(() => { const band = document.querySelector('[data-area-band]'); const row = band.nextElementSibling; return row.querySelector('.dw-indent') !== null && row.innerText.includes('Boot') && row.innerText.includes('12 EA'); })()");
+    if (!indented) throw new Error("The lines under the area's name are not indented normal lines (Boot, 12 EA).");
+  });
+
+  await step("an area can be removed from the toolbar, and then it is gone from the sheet and the count sheet", async () => {
+    await tab("review", "To review");
+    await s.waitFor("!!document.querySelector('[data-areas] summary')", 8000, "the Areas control");
+    const before = await s.eval("document.querySelector('[data-areas] summary').textContent");
+    await s.eval("(() => { const d = document.querySelector('[data-areas]'); if (!d.open) d.querySelector('summary').click(); })()");
+    await s.waitFor("!!document.querySelector('[data-remove-area]')", 4000, "the Remove button");
+    await s.eval("document.querySelector('[data-remove-area]').click()");
+    await s.waitFor("!document.querySelector('[data-areas]')", 8000, "the Areas control to go once its only area is removed");
+    if (!/Areas \(1\)/.test(before)) throw new Error("Expected one area before removing: " + before);
+    await tab("count", "Job totals");
+    if (await s.eval("!!document.querySelector('[data-area-band]')")) throw new Error("The area is still on the count sheet after it was removed.");
+  });
+
   await step("a file is uploaded in pieces, each checked, and arrives whole", async () => {
     const result = await s.eval(`(async () => {
       const { Upload } = await import('/js/ductwork/uploader.js'); const { createApi } = await import('/js/ductwork/api.js');

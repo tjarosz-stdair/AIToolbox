@@ -1,4 +1,5 @@
 using System.Globalization;
+using AIToolbox.Ductwork.Core.Counting;
 using System.Text;
 using MigraDoc.DocumentObjectModel;
 using MigraDoc.DocumentObjectModel.Tables;
@@ -85,9 +86,25 @@ public sealed class PdfReportRenderer : IReportRenderer
         Heading(section, "Job totals");
         var totals = NewTable(section, width, [7, 5, 12, 7, 7, 6, 6, 4, 7, 8, 4, 4, 6, 10, 4],
             ["Category", "Tag", "Description", "Size", "Manufacturer", "Model", "Part code", "Unit", "Total", "Held up by", "Not yet verified", "Waste", "With allowance (est.)", "Product", "Packs (est.)"], numeric: [8, 10, 11, 12, 14]);
-        foreach (var t in model.Sheet.Totals)
-            Row(totals, [t.Category, t.Tag, t.Type, t.Size, t.Manufacturer, t.Model, t.CustomerPartCode, t.Unit.ToString(), ReportText.Total(t), string.Join(", ", t.PendingBuildingTypes), t.ProposedCount.ToString(CultureInfo.InvariantCulture),
+        void PdfLine(TotalLine t, bool indent) =>
+            Row(totals, [t.Category, t.Tag, indent ? "  " + t.Type : t.Type, t.Size, t.Manufacturer, t.Model, t.CustomerPartCode, t.Unit.ToString(), ReportText.Total(t), string.Join(", ", t.PendingBuildingTypes), t.ProposedCount.ToString(CultureInfo.InvariantCulture),
                 ReportText.Waste(t), ReportText.WithAllowance(t), ReportText.Product(t), ReportText.Packs(t)], [8, 10, 11, 12, 14]);
+        foreach (var t in model.Sheet.Totals) PdfLine(t, false);
+        foreach (var area in model.Sheet.AreaSubtotals)
+        {
+            var band = totals.AddRow();
+            band.Shading.Color = new Color(232, 240, 251);
+            band.Cells[0].MergeRight = 14;
+            band.Cells[0].AddParagraph(Clean(ReportText.AreaHeading(area))).Format.Font.Bold = true;
+            if (area.Totals.Count == 0) Row(totals, [null, null, "  Nothing counted inside this area.", null, null, null, null, null, null, null, null, null, null, null, null], [8, 10, 11, 12, 14]);
+            foreach (var t in area.Totals) PdfLine(t, true);
+        }
+
+        if (model.Sheet.AreaNotes.Count > 0)
+        {
+            section.AddParagraph("Areas marked on the drawings", "Muted");
+            foreach (var n in model.Sheet.AreaNotes) Bullet(section, ReportText.AreaNoteText(n));
+        }
 
         var flagged = ReportText.FlaggedRuns(model).ToList();
         if (flagged.Count > 0)

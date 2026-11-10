@@ -555,6 +555,32 @@ public sealed class SheetTests(SqlFixture db) : IClassFixture<SqlFixture>, IDisp
         Assert.Equal([include.PublicId], (await Sheets.GetAsync(sheet.SheetId))!.Regions.Select(r => r.PublicId));
     }
 
+    [Fact]
+    public async Task A_subtotal_area_needs_a_name_keeps_it_and_the_count_sheet_reads_the_areas_from_the_database()
+    {
+        var s = await JobWithFileAsync();
+        var sheet = (await Sheets.RegisterAsync(s.Job.JobId, s.File.PublicId, [Page(1)], s.Token, Ctx(Editor)))[0];
+
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Sheets.AddRegionAsync(sheet.SheetId, RegionKind.Subtotal, null, Square, s.Token, Ctx(Editor), default, "  "));
+        // The database refuses a nameless subtotal too, whatever the code says.
+        await Assert.ThrowsAsync<SqlException>(() => db.ExecAsync(
+            "INSERT INTO ductwork.SheetRegion (JobId, SheetId, Kind, PolygonJson, CreatedBy) VALUES (@j, @s, 'Subtotal', '[[1,1],[2,1],[2,2]]', 'x');", ("@j", s.Job.JobId), ("@s", sheet.SheetId)));
+
+        var kitchen = await Sheets.AddRegionAsync(sheet.SheetId, RegionKind.Subtotal, null, Square, s.Token, Ctx(Editor), default, "  Kitchen ");
+        var left = await Sheets.AddRegionAsync(sheet.SheetId, RegionKind.Exclude, "Legend", Square, s.Token, Ctx(Editor), default, "ignored on a left-out area");
+        Assert.Equal(("Kitchen", RegionKind.Subtotal), (kitchen.Label, kitchen.Kind));
+        Assert.Null(left.Label);   // only a subtotal area keeps a name
+
+        var count = await new CountSheetRepository(db.ConnectionString).BuildAsync(s.Job.JobId);
+        var area = Assert.Single(count.AreaSubtotals);
+        Assert.Equal("Kitchen", area.Label);
+        Assert.Equal(2, count.AreaNotes.Count);
+
+        // Removing an area takes it off the count sheet again.
+        Assert.True(await Sheets.RemoveRegionAsync(kitchen.SheetRegionId, s.Token, Ctx(Editor)));
+        Assert.Empty((await new CountSheetRepository(db.ConnectionString).BuildAsync(s.Job.JobId)).AreaSubtotals);
+    }
+
     // ---- job rules
 
     [Fact]

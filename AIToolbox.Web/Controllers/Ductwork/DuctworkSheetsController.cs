@@ -99,7 +99,7 @@ public sealed class DuctworkSheetsController(JobRepository jobs, EditLockService
     {
         var (audit, token, sheet) = await EditAsync(jobId, sheetId, ct);
         var kind = DuctworkParse.Enum<RegionKind>(request.Kind, "region kind");
-        return Json(RegionOf(await sheets.AddRegionAsync(sheet.SheetId, kind, request.Reason, request.Polygon ?? [], token, audit, ct)), 201);
+        return Json(RegionOf(await sheets.AddRegionAsync(sheet.SheetId, kind, request.Reason, request.Polygon ?? [], token, audit, ct, request.Label)), 201);
     }
 
     [HttpDelete("regions/{regionId:guid}")]
@@ -162,5 +162,5 @@ public sealed class DuctworkSheetsController(JobRepository jobs, EditLockService
         extractionMethod = v.ExtractionMethod
     };
 
-    private static object RegionOf(SheetRegionRecord r) => new { regionId = r.PublicId, kind = r.Kind, reason = r.Reason, polygon = Parse(r.PolygonJson) };
+    private static object RegionOf(SheetRegionRecord r) => new { regionId = r.PublicId, kind = r.Kind, reason = r.Reason, label = r.Label, polygon = Parse(r.PolygonJson) };
 }

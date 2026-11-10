@@ -98,6 +98,8 @@
 .dw-reviewwrap.dw-fs .dw-right { padding-top: 2.4rem; }
 body.dw-fs-lock { overflow: hidden; }
 .dw-left, .dw-itempanel { overflow: auto; }
+.dw-area-band td { background: #e8f0fb; border-top: 2px solid #9db7e0; }
+.dw-indent { padding-left: 1.75rem !important; }
 .dw-left { display: flex; flex-direction: column; border: 1px solid var(--dw-line); border-radius: .4rem; background: #fff; }
 .dw-filters { padding: .6rem; border-bottom: 1px solid var(--dw-line); display: flex; flex-direction: column; gap: .4rem; background: var(--dw-panel); }
 .dw-chips { display: flex; flex-wrap: wrap; gap: .3rem; }

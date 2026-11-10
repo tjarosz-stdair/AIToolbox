@@ -338,13 +338,24 @@ export class SheetViewer {
     ctx.beginPath();
     pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
     ctx.closePath();
-    const exclude = region.kind === "Exclude";
-    ctx.fillStyle = exclude ? "rgba(220,38,38,0.12)" : "rgba(22,163,74,0.08)";
-    ctx.strokeStyle = exclude ? "#dc2626" : "#16a34a";
+    // Left out: red. Count only: green. Subtotal: blue, with its name on the corner.
+    const look = { Exclude: ["rgba(220,38,38,0.12)", "#dc2626"], Include: ["rgba(22,163,74,0.08)", "#16a34a"], Subtotal: ["rgba(37,99,235,0.10)", "#2563eb"] }[region.kind] || ["rgba(22,163,74,0.08)", "#16a34a"];
+    ctx.fillStyle = look[0];
+    ctx.strokeStyle = look[1];
     ctx.setLineDash([8, 4]);
     ctx.lineWidth = 1.5;
     ctx.fill();
     ctx.stroke();
+    if (region.label) {
+      const top = pts.reduce((a, b) => (b[1] < a[1] || (b[1] === a[1] && b[0] < a[0]) ? b : a));
+      ctx.setLineDash([]);
+      ctx.font = "600 13px sans-serif";
+      const w = ctx.measureText(region.label).width + 10;
+      ctx.fillStyle = look[1];
+      ctx.fillRect(top[0], top[1] - 20, w, 20);
+      ctx.fillStyle = "#fff";
+      ctx.fillText(region.label, top[0] + 5, top[1] - 5);
+    }
     ctx.restore();
   }
 
