@@ -8,7 +8,8 @@ Nothing customer-derived belongs in this file; examples are described, not copie
 
 - **S1 done (local):** Edit sheet dialog (title, number, kind, discipline, include in takeoff) on Review and on the Drawings tab; reason shown for every left-out sheet and a summary line; "In scope" relabelled "Include in takeoff"; Review can show left-out pages and opens one named from the Drawings tab. Section 2b is built.
 - **S2 done (local):** Review has a Layers control listing the PDF's layers (for example the added markup); a layer can be hidden, the choice is remembered by name in the browser and never changes the file or the count. A layer the file itself hides is left alone.
-- S3 duct runs (trace tool, path + length), S4 job products (P21-ready), S5 totals with waste allowance, pack rounding and acknowledgeable flags: not started. See the approved plan.
+- **S3 done (local):** duct runs. A traced line is an item: Trace run tool on Review (live length, double-click or Enter to finish, Backspace takes back a point), length measured on the server from the line and the scale of the view it starts in (never typed, never assumed), measured again when that view's scale changes, drawn and selected as a line, re-traceable. Migration 0016 (additive) adds `PathJson`, `PacksOverride`, `PackFlagAck`; the last two are used by S5. A scale cannot be cleared while runs depend on it, and a rescale cannot be undone (change the scale back).
+- S4 job products (P21-ready), S5 totals with waste allowance, pack rounding and acknowledgeable flags: not started. See the approved plan.
 
 ## 0. Finding that changes the picture: the coloured lines are not the designer's drawing
 

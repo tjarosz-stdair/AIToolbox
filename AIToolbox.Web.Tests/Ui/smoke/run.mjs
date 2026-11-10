@@ -235,6 +235,51 @@ try {
     if (!sheet.views.length) throw new Error("A whole-page view was not created for the sheet.");
   });
 
+  await step("a duct run is traced on the sheet, measured at the view's scale, and found again by clicking its line", async () => {
+    const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
+    const choose = (sheetId) => s.eval(`(() => { const sel = document.querySelector('.dw-review-top select'); sel.value = ${JSON.stringify(sheetId)}; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    // Where a page point is on screen, read from the page's transform (as the click-on-the-sheet step does).
+    const spot = (px, py) => s.eval(`(() => { const vp = document.querySelector('.dw-viewport').getBoundingClientRect(); const page = document.querySelector('.dw-page'); const t = page.style.transform.match(/translate\\(([-\\d.]+)px, ([-\\d.]+)px\\) scale\\(([\\d.]+)\\)/); const k = Number(t[3]) * (page.width / 612); return { x: vp.x + Number(t[1]) + ${px} * k, y: vp.y + Number(t[2]) + ${py} * k }; })()`);
+    const click = async (px, py) => { const p = await spot(px, py); await s.clickAt(p.x, p.y); };
+    const trace = (...pts) => pts.reduce((chain, [x, y]) => chain.then(() => click(x, y)), Promise.resolve());
+
+    // The sheet M1.2 has a view with a stated scale of 1/8 inch = 1 foot (ratio 96).
+    await choose("s2");
+    await s.waitFor("!!document.querySelector('.dw-page')?.style.transform", 10000, "the sheet to be drawn");
+    await s.click("button[title^='Click along a duct']");
+    await s.waitFor("document.querySelector('.dw-toolhint')?.innerText.includes('Click along the duct')", 4000, "the trace hint");
+    // 300 + 200 = 500 points = 6.94 drawn inches x 96 = 666.7 real inches = 55.56 ft.
+    await trace([200, 200], [500, 200], [500, 400]);
+    await s.press("Enter");
+    // Clicks land on whole screen pixels, so the length is close to, not exactly, 55.56 ft. The dialog and the saved length must agree with each other.
+    await s.waitFor("/\\d+\\.\\d\\d ft along the line/.test(document.querySelector('.dw-dialog')?.innerText || '')", 5000, "the Add a duct run dialog with the measured length");
+    const shown = Number(await s.eval("document.querySelector('.dw-dialog').innerText.match(/(\\d+\\.\\d\\d) ft along/)[1]"));
+    if (Math.abs(shown - 55.56) > 1) throw new Error(`The dialog measured ${shown} ft, expected about 55.56.`);
+    await s.eval("(() => { const i = document.querySelectorAll('.dw-dialog input.form-control')[1]; i.value = '7in'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Add run').click()");
+    let run;
+    await wait(async () => { run = (await state()).entities.find((e) => e.path); return Boolean(run); }, "the run to reach the server");
+    if (run.unit !== "LF" || Math.abs(run.quantity - shown) > 0.011 || run.path.length !== 3 || run.type !== "Flex duct" || run.size !== "7in") throw new Error(`The run was saved wrongly: ${JSON.stringify(run)}`);
+    await s.waitFor(`document.querySelector('[data-run-length]')?.innerText.includes('${run.quantity} ft')`, 5000, "the run's length in the panel");
+
+    // Clicking the line (not the empty space inside its box) selects it; clicking inside the box away from the line does not.
+    await s.eval("document.querySelector('.dw-itempanel button.btn-link.ms-auto')?.click()");           // Close the panel, clearing the selection
+    await s.waitFor("!document.querySelector('[data-run-length]')", 4000, "the panel to close");
+    await click(300, 350);                                                                                // inside the box (200..500 x 200..400), far from the line
+    await new Promise((r) => setTimeout(r, 400));
+    if (await s.eval("!!document.querySelector('[data-run-length]')")) throw new Error("A click inside the run's box but away from its line selected the run.");
+    await click(350, 200);                                                                                // on the first segment
+    await s.waitFor("!!document.querySelector('[data-run-length]')", 4000, "the run to be selected by clicking its line");
+
+    // A view with no scale cannot measure a run, and the message says what to do.
+    await choose("s1");
+    await s.waitFor("document.querySelector('.dw-itempanel')", 5000, "the other sheet");
+    await s.click("button[title^='Click along a duct']");
+    await trace([100, 300], [300, 300]);
+    await s.press("Enter");
+    await s.waitFor("document.body.innerText.includes('has no scale set')", 5000, "the no-scale message");
+  });
+
   await step("a sheet is edited from Review, says where it went when left out, and can be brought back", async () => {
     const first = (await state()).sheets[0];
     const id = first.sheetId, title0 = first.title || "";

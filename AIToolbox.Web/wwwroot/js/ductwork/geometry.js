@@ -52,10 +52,22 @@ export function area(box) {
  * @param items [{ id, box }]
  */
 export function hitTest(view, items, sx, sy, tolerance = 6) {
+  // A traced run is a thin line inside a large bounding box. Its box would swallow everything near it, so a run is hit only
+  // by its line, and a line that is hit wins over any box (the line is the more precise thing to have pointed at).
+  let line = null;
+  let lineDistance = Infinity;
+  for (const item of items) {
+    if (!Array.isArray(item.path) || item.path.length < 2) continue;
+    const d = distanceToPolyline([sx, sy], item.path.map((p) => toScreen(view, p[0], p[1])));
+    if (d <= tolerance && d < lineDistance) { line = item; lineDistance = d; }
+  }
+
+  if (line) return line;
+
   let best = null;
   let bestArea = Infinity;
   for (const item of items) {
-    if (!item.box) continue;
+    if (!item.box || (Array.isArray(item.path) && item.path.length >= 2)) continue;
     const r = boxToScreen(view, item.box);
     const pad = Math.max(0, (tolerance * 2 - Math.min(r.w, r.h)) / 2);
     if (sx >= r.x - pad && sx <= r.x + r.w + pad && sy >= r.y - pad && sy <= r.y + r.h + pad) {
@@ -99,6 +111,63 @@ export function ratioFromCalibration(pointA, pointB, knownLengthFeet) {
   const d = distance(pointA, pointB);
   if (!(d > 0) || !(knownLengthFeet > 0)) return null;
   return (knownLengthFeet * 12) / (d / 72);
+}
+
+/** The length of the line through the points, in the units of the points. */
+export function polylineLength(points) {
+  let total = 0;
+  for (let i = 1; i < points.length; i++) total += distance(points[i - 1], points[i]);
+  return total;
+}
+
+/** The box around a set of points, as the API stores boxes. */
+export function polylineBox(points) {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
+/** How far a point is from a line segment. */
+export function distanceToSegment(p, a, b) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return distance(p, a);
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
+  return distance(p, [a[0] + t * dx, a[1] + t * dy]);
+}
+
+export function distanceToPolyline(p, points) {
+  let best = Infinity;
+  for (let i = 1; i < points.length; i++) best = Math.min(best, distanceToSegment(p, points[i - 1], points[i]));
+  return best;
+}
+
+/** Whether a page point lies inside a polygon of page points (even-odd rule). */
+export function pointInPolygon(p, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+
+  return inside;
+}
+
+/**
+ * The view of a sheet a point on it belongs to: the one whose outline contains the point (the smallest if several do), otherwise the
+ * sheet's whole-page view (one with no outline of its own), otherwise none. A run is measured against the scale of this view.
+ */
+export function viewAt(views, point) {
+  const outlined = (views || []).filter((v) => Array.isArray(v.polygon) && v.polygon.length >= 3);
+  const containing = outlined.filter((v) => pointInPolygon(point, v.polygon));
+  if (containing.length) {
+    const size = (v) => { const b = polylineBox(v.polygon); return (b.x1 - b.x0) * (b.y1 - b.y0); };
+    return containing.sort((a, b) => size(a) - size(b))[0];
+  }
+
+  return (views || []).find((v) => !Array.isArray(v.polygon) || v.polygon.length < 3) || null;
 }
 
 /** The real length in feet that a drawn distance in points stands for at a scale. */

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json.Serialization;
 using AIToolbox.Ductwork.Contracts;
 using AIToolbox.Ductwork.Core.Jobs;
 using AIToolbox.Ductwork.Core.Llm;
@@ -48,6 +49,17 @@ public sealed record EntityRecord
     /// <summary>The public ids of the view and sheet this item has been placed on, if it has.</summary>
     public Guid? ViewId { get; init; }
     public Guid? SheetId { get; init; }
+
+    /// <summary>A traced duct run: its points as a JSON array of [x, y] pairs. Null for an item that is only a box. Its Quantity (LF) comes from this and the view's scale.</summary>
+    [JsonIgnore]
+    public string? PathJson { get; init; }
+    /// <summary>The points of the run, for the browser.</summary>
+    [JsonPropertyName("path")]
+    public IReadOnlyList<double[]>? Path => PathJson is null ? null : RunMeasure.FromJson(PathJson);
+    /// <summary>How many packs a person chose for this run in place of the rounded-up default.</summary>
+    public int? PacksOverride { get; init; }
+    /// <summary>The signature of the rounding flag a person has acknowledged.</summary>
+    public string? PackFlagAck { get; init; }
 }
 
 public sealed record EntityFilter
@@ -149,7 +161,8 @@ public sealed class EntityRepository
         "BoxX0, BoxY0, BoxX1, BoxY1, Evidence, Revision, SheetViewId, DispositionReason, ResolvedByRuleId, " +
         // The public ids of the view and sheet an item sits on, so a screen can place it without knowing internal ids.
         "(SELECT v.PublicId FROM ductwork.SheetView v WHERE v.SheetViewId = ductwork.Entity.SheetViewId), " +
-        "(SELECT s.PublicId FROM ductwork.SheetView v JOIN ductwork.Sheet s ON s.SheetId = v.SheetId WHERE v.SheetViewId = ductwork.Entity.SheetViewId)";
+        "(SELECT s.PublicId FROM ductwork.SheetView v JOIN ductwork.Sheet s ON s.SheetId = v.SheetId WHERE v.SheetViewId = ductwork.Entity.SheetViewId), " +
+        "PathJson, PacksOverride, PackFlagAck";
 
     internal static EntityRecord Map(SqlDataReader r) => new()
     {
@@ -186,7 +199,10 @@ public sealed class EntityRepository
         DispositionReason = S(r, 33),
         ResolvedByRuleId = r.IsDBNull(34) ? null : r.GetInt64(34),
         ViewId = r.IsDBNull(35) ? null : r.GetGuid(35),
-        SheetId = r.IsDBNull(36) ? null : r.GetGuid(36)
+        SheetId = r.IsDBNull(36) ? null : r.GetGuid(36),
+        PathJson = S(r, 37),
+        PacksOverride = r.IsDBNull(38) ? null : r.GetInt32(38),
+        PackFlagAck = S(r, 39)
     };
 
     private static string? S(SqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);

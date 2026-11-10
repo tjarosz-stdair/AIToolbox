@@ -449,6 +449,8 @@ public sealed class SheetRepository
                 "SheetView", view.PublicId.ToString("D"),
                 JobRepository.Json(new() { ["scale"] = view.ScaleRatio, ["method"] = view.ScaleMethod?.ToString() }),
                 JobRepository.Json(new() { ["scale"] = ratio, ["method"] = method.ToString(), ["calibration"] = calibrationJson })));
+            // Runs traced on this view are lengths: they are measured again against the new scale in the same transaction.
+            await Counting.EntityReviewRepository.RescaleRunsAsync(t, viewId, ratio);
             return (await ReadViewsAsync(t.Connection, t.Transaction, "WHERE v.SheetViewId = @id", t.Token, ("@id", viewId))).Single();
         });
 
@@ -457,6 +459,8 @@ public sealed class SheetRepository
         {
             t.RequireEditable();
             if (view.ScaleRatio is null) return view;
+            var runs = await ScalarAsync(t, "SELECT COUNT(*) FROM ductwork.Entity WHERE SheetViewId = @v AND PathJson IS NOT NULL;", ("@v", viewId));
+            if (runs > 0) throw new JobRuleViolationException($"{runs} traced run(s) on this view are measured with its scale. Set a different scale instead, or remove the runs first.");
             await JobRepository.ExecAsync(t.Connection, t.Transaction,
                 "UPDATE ductwork.SheetView SET ScaleRatio = NULL, ScaleMethod = NULL, ScaleCalibrationJson = NULL, ScaleSetBy = NULL, ScaleSetUtc = NULL WHERE SheetViewId = @id;",
                 t.Token, ("@id", viewId));

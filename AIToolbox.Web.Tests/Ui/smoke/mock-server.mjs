@@ -51,6 +51,17 @@ const shell = (page, extra = "", q = new URLSearchParams()) => `<!doctype html><
 <main class="container-fluid app-shell" style="padding:1rem"><div id="dw-app" data-page="${page}"></div></main>
 <script type="module" src="/js/ductwork/${{ job: "workbench", jobs: "jobs-list", admin: "admin", archives: "archives", status: "status" }[page]}.js"></script>${extra}</body></html>`;
 
+// A traced run is measured like the real server does: points / 72 x scale ratio / 12, in feet to two decimals, with the box around the line.
+let runState = null;
+function runFields(path, viewId) {
+  const view = runState.sheets.flatMap((x) => x.views).find((v) => v.viewId === viewId);
+  let pts = 0;
+  for (let i = 1; i < path.length; i++) pts += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
+  const xs = path.map((p) => p[0]);
+  const ys = path.map((p) => p[1]);
+  return { unit: "LF", quantity: Math.round((pts / 72) * (view?.scaleRatio || 0) / 12 * 100) / 100, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+}
+
 export function createState() {
   const iso = "2026-10-16T12:00:00Z";
   const item = (n, over = {}) => ({
@@ -87,6 +98,7 @@ export function createState() {
 }
 
 export function startServer(state = createState()) {
+  runState = state;
   const pdf = makePdf(2);
   const json = (res, status, body) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(body === undefined ? "" : JSON.stringify(body)); };
   const readBody = (req) => new Promise((resolve) => { const chunks = []; req.on("data", (c) => chunks.push(c)); req.on("end", () => resolve(Buffer.concat(chunks))); });
@@ -259,11 +271,12 @@ export function startServer(state = createState()) {
     }
     if (method === "POST" && (r = m(/^\/jobs\/1\/entities\/([^/]+)\/undo$/))) { const e = entity(r[1]); return json(res, 200, bump(e, { reviewStatus: "Proposed" })); }
     if (method === "POST" && route === "/jobs/1/undo") { const e = state.entities.find((x) => x.revision > 1) || state.entities[0]; return json(res, 200, bump(e, { reviewStatus: "Proposed" })); }
-    if (method === "PATCH" && (r = m(/^\/jobs\/1\/entities\/([^/]+)$/))) { const e = entity(r[1]); const b = bodyJson(); return json(res, 200, bump(e, { size: b.size ?? e.size, quantity: b.quantity ?? e.quantity })); }
+    if (method === "PATCH" && (r = m(/^\/jobs\/1\/entities\/([^/]+)$/))) { const e = entity(r[1]); const b = bodyJson(); const run = b.path ? runFields(b.path, b.viewId || e.viewId) : {}; return json(res, 200, bump(e, { size: b.size ?? e.size, quantity: b.quantity ?? e.quantity, ...(b.path ? { path: b.path, quantity: run.quantity, box: { x0: run.box[0], y0: run.box[1], x1: run.box[2], y1: run.box[3] } } : {}) })); }
     if (method === "POST" && route === "/jobs/1/entities") {
       const b = bodyJson();
+      if (b.path) Object.assign(b, runFields(b.path, b.viewId));
       const e = { entityId: state.nextEntity, publicId: `e${state.nextEntity++}`, jobId: 1, buildingTypeId: b.buildingTypeId, type: b.type, size: b.size, tag: b.tag, quantity: b.quantity, unit: b.unit, method: "Manual", family: null, confidence: 1,
-        reviewStatus: "Manual", disposition: "Included", resolutionSource: "UserAdded", isStale: false, sheetViewRef: null, box: { x0: b.box[0], y0: b.box[1], x1: b.box[2], y1: b.box[3] }, evidence: b.evidence, revision: 1, viewId: b.viewId, sheetId: "s1" };
+        reviewStatus: "Manual", disposition: "Included", resolutionSource: "UserAdded", isStale: false, sheetViewRef: null, box: { x0: b.box[0], y0: b.box[1], x1: b.box[2], y1: b.box[3] }, path: b.path || null, evidence: b.evidence, revision: 1, viewId: b.viewId, sheetId: "s1" };
       state.entities.push(e);
       return json(res, 201, e);
     }

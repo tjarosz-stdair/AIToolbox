@@ -71,6 +71,34 @@ public class SheetApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabase
     }
 
     [Fact]
+    public async Task A_run_is_added_with_its_points_measured_on_the_server_and_comes_back_with_its_path()
+    {
+        var (job, tab, token, file) = await ReadyAsync();
+        var sheet = await OneSheetAsync(job, tab, token, file);
+        var sheets = () => _h.SheetsApi(Editor, tab, token);
+        var review = () => _h.ReviewApi(Editor, tab, token);
+        var viewId = (await RunAsync(() => sheets().CreateView(job, sheet, new CreateViewRequest("Plan", null, "Plan", null, null), default)))["viewId"].GetGuid();
+
+        // No scale yet: nothing is measured, and the message says what to do.
+        var path = new[] { new[] { 0.0, 0.0 }, new[] { 720.0, 0.0 }, new[] { 720.0, 360.0 } };
+        var unscaled = await RunAsync(() => review().Add(job, new AddEntityRequest("Flex duct", null, null, "7in", null, null, null, null, null, null, viewId, null, null, null, null, path), default));
+        Assert.Equal(422, unscaled.Status);
+
+        await RunAsync(() => sheets().SetScale(job, viewId, new SetScaleRequest(48, "Stated", null), default));
+        var run = await RunAsync(() => review().Add(job, new AddEntityRequest("Flex duct", null, null, "7in", null, null, null, 999, "EA", null, viewId, null, null, null, null, path), default));
+
+        // The quantity and unit typed by the browser are ignored: a run's length is the server's measurement, in feet.
+        Assert.Equal((201, 60m, "LF"), (run.Status, run["quantity"].GetDecimal(), run["unit"].GetString()));
+        Assert.Equal(3, run["path"].GetArrayLength());
+        Assert.Equal(360.0, run["path"][2][1].GetDouble());
+        Assert.Equal(JsonValueKind.Undefined, run.Body.TryGetProperty("pathJson", out _) ? JsonValueKind.Object : JsonValueKind.Undefined);   // the stored text is not sent, only the points
+        Assert.Equal(720.0, run["box"].GetProperty("x1").GetDouble());
+
+        var bad = await RunAsync(() => review().Add(job, new AddEntityRequest("Flex duct", null, null, null, null, null, null, null, null, null, viewId, null, null, null, null, new[] { new[] { 1.0, 2.0 } }), default));
+        Assert.Equal(422, bad.Status);                                                                                                       // one point is not a line
+    }
+
+    [Fact]
     public async Task A_sheet_is_edited_and_a_sheet_id_of_another_job_is_not_found()
     {
         var (job, tab, token, file) = await ReadyAsync();

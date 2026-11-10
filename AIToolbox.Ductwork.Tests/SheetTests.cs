@@ -202,6 +202,115 @@ public sealed class SheetTests(SqlFixture db) : IClassFixture<SqlFixture>, IDisp
         Assert.Null(SheetScope.OutOfScopeReason(back));                                         // brought back, so no reason even though it is a duplicate
     }
 
+    // ---- traced duct runs
+
+    private EntityReviewRepository Review => new(Open);
+
+    private async Task<(Setup Job, SheetViewRecord View)> JobWithScaledViewAsync(double? ratio = 48)
+    {
+        var s = await JobWithFileAsync();
+        var sheet = (await Sheets.RegisterAsync(s.Job.JobId, s.File.PublicId, [Page(1)], s.Token, Ctx(Editor)))[0];
+        var view = await Sheets.CreateViewAsync(sheet.SheetId, new NewView { Title = "Plan" }, s.Token, Ctx(Editor));
+        if (ratio is { } r) view = await Sheets.SetScaleAsync(view.SheetViewId, r, ScaleMethod.Stated, null, s.Token, Ctx(Editor));
+        return (s, view);
+    }
+
+    private static NewManualEntity Run(long viewId, params double[][] path) => new() { Type = "Flex duct", Size = "7in", SheetViewId = viewId, Path = path };
+
+    [Fact]
+    public async Task A_traced_run_is_measured_from_its_line_and_the_scale_and_measured_again_when_the_scale_changes()
+    {
+        var (s, view) = await JobWithScaledViewAsync(48);
+
+        // 720 + 360 = 1080 points = 15 drawn inches; at 1/4 inch = 1 foot (ratio 48) that is 720 real inches, 60 feet.
+        var run = await Review.AddAsync(s.Job.JobId, Run(view.SheetViewId, [0, 0], [720, 0], [720, 360]), s.Token, Ctx(Editor));
+        Assert.Equal((60.00m, QuantityUnit.LF, new BoundingBox(0, 0, 720, 360)), (run.Quantity, run.Unit, run.Box));
+        Assert.Equal([[0, 0], [720, 0], [720, 360]], run.Path!.Select(p => p.ToArray()));
+        Assert.Equal(ReviewStatus.Manual, run.ReviewStatus);
+
+        // The scale is a person's word and every length rests on it: change it and the run is measured again, in the same step, with its own revision.
+        await Sheets.SetScaleAsync(view.SheetViewId, 96, ScaleMethod.Stated, null, s.Token, Ctx(Editor));
+        var again = (await Review.GetAsync(run.EntityId))!;
+        Assert.Equal((120.00m, run.Revision + 1), (again.Quantity, again.Revision));
+        Assert.Contains(await Review.ListRevisionsAsync(run.EntityId), r => r.Action == "Rescaled" && r.Reason!.Contains("scale of the view changed"));
+
+        // Undoing that would put back a length that disagrees with the scale, so it is refused and says what to do instead.
+        var refused = await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.UndoAsync(run.EntityId, s.Token, Ctx(Editor)));
+        Assert.Contains("Change the scale back", refused.Message);
+        await Sheets.SetScaleAsync(view.SheetViewId, 48, ScaleMethod.Stated, null, s.Token, Ctx(Editor));
+        Assert.Equal(60.00m, (await Review.GetAsync(run.EntityId))!.Quantity);
+
+        // A scale may not be cleared out from under a run.
+        var blocked = await Assert.ThrowsAsync<JobRuleViolationException>(() => Sheets.ClearScaleAsync(view.SheetViewId, s.Token, Ctx(Editor)));
+        Assert.Contains("traced run", blocked.Message);
+    }
+
+    [Fact]
+    public async Task A_run_cannot_be_measured_without_a_scale_a_view_or_a_real_line()
+    {
+        var (s, unscaled) = await JobWithScaledViewAsync(ratio: null);
+        var noScale = await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s.Job.JobId, Run(unscaled.SheetViewId, [0, 0], [100, 0]), s.Token, Ctx(Editor)));
+        Assert.Contains("no confirmed scale", noScale.Message);
+
+        var noView = await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Flex duct", Path = [[0, 0], [100, 0]] }, s.Token, Ctx(Editor)));
+        Assert.Contains("Place it on a view", noView.Message);
+
+        var (s2, scaled) = await JobWithScaledViewAsync(48);
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s2.Job.JobId, Run(scaled.SheetViewId, [0, 0]), s2.Token, Ctx(Editor)));                       // one point
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s2.Job.JobId, Run(scaled.SheetViewId, [0, 0], [double.NaN, 5]), s2.Token, Ctx(Editor)));     // not a number
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s2.Job.JobId, Run(scaled.SheetViewId, [0, 0], [1e12, 5]), s2.Token, Ctx(Editor)));           // not on any sheet
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s2.Job.JobId, Run(scaled.SheetViewId, [0, 0], [1, 2, 3]), s2.Token, Ctx(Editor)));          // not a pair
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s2.Job.JobId, Run(scaled.SheetViewId, Enumerable.Range(0, RunMeasure.MaxPoints + 1).Select(i => new double[] { i, i }).ToArray()), s2.Token, Ctx(Editor)));
+
+        // A view of another job is not a view this job can measure on.
+        var (other, otherView) = await JobWithScaledViewAsync(48);
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s2.Job.JobId, Run(otherView.SheetViewId, [0, 0], [100, 0]), s2.Token, Ctx(Editor)));
+    }
+
+    [Fact]
+    public async Task A_run_is_retraced_never_typed_and_its_undo_brings_back_the_old_line_and_length()
+    {
+        var (s, view) = await JobWithScaledViewAsync(48);
+        var run = await Review.AddAsync(s.Job.JobId, Run(view.SheetViewId, [0, 0], [720, 0]), s.Token, Ctx(Editor));        // 720 pts = 10 in = 40 ft
+        Assert.Equal(40.00m, run.Quantity);
+
+        var typed = await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.EditAsync(run.EntityId, new EntityEdit { Quantity = 99 }, run.Revision, null, s.Token, Ctx(Editor)));
+        Assert.Contains("Trace it again", typed.Message);
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.EditAsync(run.EntityId, new EntityEdit { Unit = QuantityUnit.EA }, run.Revision, null, s.Token, Ctx(Editor)));
+
+        // Saving the same length (as the Correct dialog does when only the size changed) is fine.
+        var resized = await Review.EditAsync(run.EntityId, new EntityEdit { Size = "6in", Quantity = run.Quantity }, run.Revision, null, s.Token, Ctx(Editor));
+        Assert.Equal(("6in", 40.00m), (resized.Size, resized.Quantity));
+
+        var retraced = await Review.EditAsync(run.EntityId, new EntityEdit { Path = [[0, 0], [720, 0], [720, 720]] }, resized.Revision, "Went round the beam", s.Token, Ctx(Editor));
+        Assert.Equal((80.00m, new BoundingBox(0, 0, 720, 720)), (retraced.Quantity, retraced.Box));      // 1440 pts = 20 in drawn = 80 ft
+
+        var undone = await Review.UndoAsync(run.EntityId, s.Token, Ctx(Editor));
+        Assert.Equal((40.00m, new BoundingBox(0, 0, 720, 0)), (undone.Quantity, undone.Box));                               // the box follows the line back
+        Assert.Equal(2, undone.Path!.Count);
+
+        // Pack choices ride the same edit path, with history and undo.
+        var packs = await Review.EditAsync(run.EntityId, new EntityEdit { PacksOverride = 2, PackFlagAck = "short:2:40" }, undone.Revision, null, s.Token, Ctx(Editor));
+        Assert.Equal((2, "short:2:40"), (packs.PacksOverride, packs.PackFlagAck));
+        var cleared = await Review.EditAsync(run.EntityId, new EntityEdit { ClearPacksOverride = true, ClearPackFlagAck = true }, packs.Revision, null, s.Token, Ctx(Editor));
+        Assert.Equal((null, null), (cleared.PacksOverride, cleared.PackFlagAck));
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.EditAsync(run.EntityId, new EntityEdit { PacksOverride = -1 }, cleared.Revision, null, s.Token, Ctx(Editor)));
+        Assert.True((await new JobRepository(db.ConnectionString).VerifyAuditChainAsync(s.Job.JobId)).IsValid);
+    }
+
+    [Fact]
+    public async Task A_run_in_the_page_space_the_screen_uses_has_the_same_length_the_browser_shows()
+    {
+        // The browser (geometry.js feetFor) and the server must agree: 1080 points at ratio 48 is exactly 60 ft.
+        Assert.Equal(60.0, RunMeasure.Feet([[0, 0], [720, 0], [720, 360]], 48), 6);
+        Assert.Equal(60.00m, RunMeasure.StoredFeet([[0, 0], [720, 0], [720, 360]], 48));
+        Assert.Equal(0.01m, RunMeasure.StoredFeet([[0, 0], [1, 0]], 8.64));                                        // rounded to hundredths of a foot
+        Assert.Throws<JobRuleViolationException>(() => RunMeasure.Feet([[0, 0], [1, 0]], 0));
+        Assert.Null(RunMeasure.FromJson("not json"));
+        Assert.Equal("[[1.5,2],[3,4]]", RunMeasure.ToJson([[1.5, 2], [3, 4]]));
+        await Task.CompletedTask;
+    }
+
     [Fact]
     public async Task The_same_content_in_two_jobs_is_not_a_duplicate()
     {

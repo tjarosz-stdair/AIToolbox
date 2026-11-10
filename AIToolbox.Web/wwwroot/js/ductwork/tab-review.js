@@ -52,7 +52,9 @@ export async function render(container, ctx) {
 
   st.viewer = new SheetViewer(els.stage, {
     onSelect: (id, { additive } = {}) => selectItem(id, { additive }),
-    onTool: (ev) => handleTool(ev)
+    onTool: (ev) => handleTool(ev),
+    // The scale a run is measured at is that of the view its first point is in.
+    traceRatio: (point) => geo.viewAt(currentSheet()?.views, point)?.scaleRatio || null
   });
 
   // ---- derived views of the data
@@ -135,8 +137,8 @@ export async function render(container, ctx) {
     const sheet = currentSheet();
     if (!sheet) return [];
     return model.entitiesForSheet(filtered(), sheet).filter((e) => e.box).map((e) => ({
-      id: e.publicId, box: e.box, status: model.statusKey(e), dashed: e.disposition === "TBD" || e.disposition === "Excluded" || e.disposition === "FactoryFurnished",
-      label: `${e.type}${e.size ? " " + e.size : ""}`,
+      id: e.publicId, box: e.box, path: e.path || null, status: model.statusKey(e), dashed: e.disposition === "TBD" || e.disposition === "Excluded" || e.disposition === "FactoryFurnished",
+      label: e.path ? `${e.type}${e.size ? " " + e.size : ""} ${fmtQty(e.quantity)} ft` : `${e.type}${e.size ? " " + e.size : ""}`,
       tip: `${model.itemLabel(e)} · ${e.reviewStatus}${e.disposition !== "Included" ? " · " + titleCase(e.disposition) : ""} · ${pct(e.confidence)}`
     }));
   };
@@ -252,8 +254,8 @@ export async function render(container, ctx) {
       type: h("input", { class: "form-control", value: entity.type, maxlength: 100 }),
       size: h("input", { class: "form-control", value: entity.size || "", maxlength: 100 }),
       tag: h("input", { class: "form-control", value: entity.tag || "", maxlength: 100 }),
-      quantity: h("input", { class: "form-control", type: "number", min: "0", step: "any", value: entity.quantity }),
-      unit: select(UNITS, entity.unit),
+      quantity: h("input", { class: "form-control", type: "number", min: "0", step: "any", value: entity.quantity, disabled: Boolean(entity.path), title: entity.path ? "Measured from the line. Use Trace again to change it." : "" }),
+      unit: select(UNITS, entity.unit, { disabled: Boolean(entity.path) }),
       category: h("input", { class: "form-control", value: entity.category || "", maxlength: 100 }),
       manufacturer: h("input", { class: "form-control", value: entity.manufacturer || "", maxlength: 100 }),
       model: h("input", { class: "form-control", value: entity.model || "", maxlength: 100 }),
@@ -296,6 +298,7 @@ export async function render(container, ctx) {
     if (!sheet) return;
     if (ev.tool === "add") await addItemDialog(sheet, ev.point);
     else if (ev.tool === "calibrate") await calibrate(sheet, ev.points);
+    else if (ev.tool === "trace") await traceRun(sheet, ev.points);
     else if (ev.tool === "region") await addRegion(sheet, ev.polygon);
   };
 
@@ -321,6 +324,58 @@ export async function render(container, ctx) {
     setEntities([...st.entities, created]);
     setTool("select");
     selectItem(created.publicId);
+  };
+
+  const RUN_TYPES = ["Flex duct", "Duct", "Exhaust pipe", "Dryer duct"];
+
+  /** A traced line becomes a run: its length is measured on the server from the line and the scale of the view it starts in. */
+  const traceRun = async (sheet, points) => {
+    const view = geo.viewAt(sheet.views, points[0]);
+    if (!view || !view.scaleRatio) {
+      toast(`${view ? `The view "${view.title}"` : "This sheet"} has no scale set, so a run on it cannot be measured. Use Calibrate (or set the scale on the Setup tab) first.`, "error", 8000);
+      setTool("select");
+      return;
+    }
+
+    const feet = geo.feetFor(geo.polylineLength(points), view.scaleRatio);
+    const retrace = st.retraceId ? st.entities.find((e) => e.publicId === st.retraceId) : null;
+    st.retraceId = null;
+    if (retrace) {
+      const updated = await ctx.edit(() => ctx.api.patch(`/jobs/${ctx.jobId}/entities/${retrace.publicId}`, { expectedRevision: retrace.revision, reason: "Traced again", path: points, viewId: view.viewId }), { ok: `Measured again: ${feet.toFixed(2)} ft.` });
+      if (updated) { applyUpdated(updated); selectItem(updated.publicId); }
+      setTool("select");
+      return;
+    }
+
+    const f = {
+      type: h("input", { class: "form-control", maxlength: 100, value: "Flex duct", list: "dw-run-types" }),
+      size: h("input", { class: "form-control", maxlength: 100, placeholder: "For example 7in, 4in, 6in" }),
+      tag: h("input", { class: "form-control", maxlength: 100 }),
+      building: select([["", "Not assigned"], ...st.types.map((t) => [t.buildingTypeId, t.name])], view.buildingTypeId ?? ""),
+      note: h("input", { class: "form-control", maxlength: 1000, placeholder: "What you traced" })
+    };
+    const result = await dialog({
+      title: "Add a duct run",
+      body: h("div", {},
+        h("datalist", { id: "dw-run-types" }, RUN_TYPES.map((t) => h("option", { value: t }))),
+        h("p", { class: "mb-2" }, h("strong", {}, `${feet.toFixed(2)} ft`), ` along the line you traced, at ${geo.scaleLabel(view.scaleRatio)} (view "${view.title}"). The saved length is measured again on the server.`),
+        h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Building type", f.building), field("Note", f.note))),
+      actions: [{ label: "Cancel" }, { label: "Add run", kind: "primary", validate: () => (f.type.value.trim() ? null : "A run needs a type.") }]
+    });
+    if (result !== "Add run") return;
+    const created = await ctx.edit(() => ctx.api.post(`/jobs/${ctx.jobId}/entities`, {
+      type: f.type.value.trim(), size: f.size.value.trim() || null, tag: f.tag.value.trim() || null, unit: "LF", quantity: 1,
+      buildingTypeId: f.building.value === "" ? null : Number(f.building.value), viewId: view.viewId, path: points, evidence: f.note.value.trim() || null
+    }), { ok: "Run added." });
+    if (!created) return;
+    setEntities([...st.entities, created]);
+    setTool("select");
+    selectItem(created.publicId);
+  };
+
+  const retraceRun = (entity) => {
+    st.retraceId = entity.publicId;
+    setTool("trace");
   };
 
   const calibrate = async (sheet, points) => {
@@ -439,6 +494,7 @@ export async function render(container, ctx) {
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", onclick: () => st.viewer.zoomBy(0.8), "aria-label": "Zoom out" }, "−"),
       h("span", { class: "dw-sep" }),
       tool("add", "Add item", "Click on the page to add an item the detector missed"),
+      tool("trace", "Trace run", "Click along a duct to measure it. Double-click or Enter to finish, Backspace to take back a point"),
       tool("calibrate", "Calibrate", "Click two points a known distance apart"),
       tool("region", "Mark area", "Drag a rectangle to leave an area out of the count"),
       h("span", { class: "dw-sep" }),
@@ -450,7 +506,7 @@ export async function render(container, ctx) {
           class: "btn btn-sm btn-link p-0 small", type: "button", title: Array.isArray(v.polygon) ? "Show this view" : "This view is the whole drawing",
           onclick: () => { if (Array.isArray(v.polygon)) st.viewer.focusPolygon(v.polygon); }
         }, geo.viewLabel(v))) : h("span", { class: "small text-muted" }, "No views set up")) : null);
-    if (st.tool !== "select") els.top.append(h("span", { class: "dw-toolhint" }, { add: "Click where the item is.", calibrate: "Click two points a known distance apart.", region: "Drag a rectangle." }[st.tool]));
+    if (st.tool !== "select") els.top.append(h("span", { class: "dw-toolhint" }, { add: "Click where the item is.", trace: st.retraceId ? "Trace the run again: click along it, double-click or Enter to finish." : "Click along the duct. Double-click or Enter to finish, Backspace takes back a point.", calibrate: "Click two points a known distance apart.", region: "Drag a rectangle." }[st.tool]));
   }
 
   function layersControl() {
@@ -567,6 +623,8 @@ export async function render(container, ctx) {
         h("div", { class: "d-flex justify-content-between align-items-start" }, h("h2", { class: "mb-1" }, model.itemLabel(e)), badge(e.reviewStatus, { Verified: "success", Rejected: "secondary", Manual: "primary" }[e.reviewStatus] || "warning")),
         h("div", { class: "text-muted small" }, `${fmtQty(e.quantity)} ${e.unit} · ${typeName || "no building type"} · ${sheet?.sheetNumber || e.sheetViewRef || "no sheet"}`),
         confidence,
+        e.path ? h("div", { class: "small mt-1", dataset: { runLength: "" } }, h("strong", {}, `${fmtQty(e.quantity)} ft`), ` measured along ${e.path.length} points at the scale of its view. `,
+          h("button", { class: "btn btn-link btn-sm p-0 align-baseline", type: "button", disabled: !can, onclick: () => retraceRun(e) }, "Trace again")) : null,
         h("dl", { class: "dw-facts" },
           h("dt", {}, "Found by"), h("dd", {}, `${e.method}${e.family ? ` (${titleCase(e.family)})` : ""}${e.resolutionSource !== "Detector" ? `, then ${titleCase(e.resolutionSource)}${e.resolvedByRuleId ? " (rule)" : ""}` : ""}`),
           h("dt", {}, "Decision"), h("dd", {}, `${titleCase(e.disposition)}${e.dispositionReason ? `: ${e.dispositionReason}` : ""}`),
@@ -625,7 +683,9 @@ export async function render(container, ctx) {
       case "j": step(1); break;
       case "k": step(-1); break;
       case "f": st.viewer.fit(); break;
-      case "escape": if (st.tool !== "select") setTool("select"); else selectItem(null); break;
+      case "escape": if (st.tool !== "select") { st.retraceId = null; setTool("select"); } else selectItem(null); break;
+      case "enter": if (st.viewer.tracing) st.viewer.finishTrace(); else return; break;
+      case "backspace": if (st.viewer.tracing) st.viewer.undoTracePoint(); else return; break;
       case "v": if (e && ctx.canChange && e.resolutionSource !== "UserAdded" && e.reviewStatus !== "Verified") review(e, "Verified"); break;
       case "x": if (e && ctx.canChange && e.reviewStatus !== "Rejected") review(e, "Rejected"); break;
       case "u": if (e && ctx.canChange) undo(e); else if (ctx.canChange) undoMine(); break;

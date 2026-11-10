@@ -123,6 +123,30 @@ export class SheetViewer {
     this._viewChanged();
   }
 
+  /**
+   * Ends the line being traced and hands it over. The double-click that ends a trace also added its last point twice, so a repeat of the
+   * last point is dropped. A line needs at least two different points; with fewer, the trace just carries on.
+   */
+  finishTrace() {
+    const pts = (this.draft?.points || []).slice();
+    while (pts.length > 1 && geo.distance(pts[pts.length - 1], pts[pts.length - 2]) < 2) pts.pop();
+    if (pts.length < 2) return false;
+    this.draft = null;
+    this.draw();
+    this.opts.onTool?.({ tool: "trace", points: pts });
+    return true;
+  }
+
+  /** Takes back the last point of the line being traced. */
+  undoTracePoint() {
+    if (!this.draft?.points?.length) return;
+    this.draft.points.pop();
+    if (!this.draft.points.length) this.draft = null;
+    this.draw();
+  }
+
+  get tracing() { return this.tool === "trace" && Boolean(this.draft?.points?.length); }
+
   setTool(tool) {
     this.tool = tool;
     this.draft = null;
@@ -210,7 +234,47 @@ export class SheetViewer {
     this._drawDraft(ctx);
   }
 
+  /** A traced duct run: drawn as the line itself, not as a box. */
+  _drawRun(ctx, item, selected) {
+    const pts = item.path.map((p) => geo.toScreen(this.view, p[0], p[1]));
+    const color = COLORS[item.status] || COLORS.proposed;
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    if (selected) {
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 8;
+      this._strokePolyline(ctx, pts);
+    }
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = selected ? 5 : 3;
+    if (item.dashed || item.status === "rejected") ctx.setLineDash([8, 5]);
+    this._strokePolyline(ctx, pts);
+    ctx.setLineDash([]);
+    ctx.fillStyle = color;
+    for (const [x, y] of [pts[0], pts[pts.length - 1]]) { ctx.beginPath(); ctx.arc(x, y, selected ? 5 : 3.5, 0, Math.PI * 2); ctx.fill(); }
+    if (item.label && (selected || this.view.scale > 0.6)) {
+      const mid = pts[Math.floor(pts.length / 2)];
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.fillStyle = "#ffffff";
+      const w = ctx.measureText(item.label).width + 8;
+      ctx.fillRect(mid[0] + 4, mid[1] - 18, w, 15);
+      ctx.fillStyle = color;
+      ctx.fillText(item.label, mid[0] + 8, mid[1] - 7);
+    }
+
+    ctx.restore();
+  }
+
+  _strokePolyline(ctx, pts) {
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+  }
+
   _drawItem(ctx, item, selected) {
+    if (Array.isArray(item.path) && item.path.length >= 2) { this._drawRun(ctx, item, selected); return; }
     const r = geo.boxToScreen(this.view, item.box);
     const color = COLORS[item.status] || COLORS.proposed;
     const w = Math.max(r.w, 5);
@@ -297,6 +361,18 @@ export class SheetViewer {
       pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       ctx.stroke();
       for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+      if (this.tool === "trace" && pts.length >= 2) {
+        // The length so far, in feet at the scale of the view the run starts in. Without a scale it says so instead of guessing.
+        const ratio = this.opts.traceRatio?.(d.points[0]);
+        const label = ratio ? `${geo.feetFor(geo.polylineLength(d.points.concat(d.cursor ? [d.cursor] : [])), ratio).toFixed(1)} ft` : "no scale set";
+        const [x, y] = pts[pts.length - 1];
+        ctx.font = "12px system-ui, sans-serif";
+        const w = ctx.measureText(label).width + 10;
+        ctx.fillStyle = ratio ? "rgba(124,58,237,0.95)" : "rgba(220,38,38,0.95)";
+        ctx.fillRect(x + 10, y + 8, w, 18);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(label, x + 15, y + 21);
+      }
     } else if (d.kind === "rect" && d.start && d.cursor) {
       const poly = geo.rectPolygon(d.start, d.cursor).map((p) => geo.toScreen(this.view, p[0], p[1]));
       ctx.beginPath();
@@ -347,6 +423,7 @@ export class SheetViewer {
         drag.ly = e.clientY;
       } else {
         if (this.tool === "calibrate" && this.draft?.points?.length === 1) { this.draft.cursor = this._page(e, r); this.draw(); }
+        if (this.tool === "trace" && this.draft?.points?.length) { this.draft.cursor = this._page(e, r); this.draw(); }
         this._hover(e, r);
       }
     });
@@ -369,6 +446,13 @@ export class SheetViewer {
       if (!wasClick) return;
       const point = this._page(e, r);
       if (this.tool === "add") { this.opts.onTool?.({ tool: "add", point }); return; }
+      if (this.tool === "trace") {
+        const points = (this.draft?.points || []).concat([point]);
+        this.draft = { kind: "line", points, cursor: null };
+        this.draw();
+        return;
+      }
+
       if (this.tool === "calibrate") {
         const points = (this.draft?.points || []).concat([point]);
         if (points.length >= 2) { this.draft = null; this.draw(); this.opts.onTool?.({ tool: "calibrate", points: points.slice(0, 2) }); } else { this.draft = { kind: "line", points, cursor: null }; this.draw(); }
@@ -382,6 +466,7 @@ export class SheetViewer {
 
     vp.addEventListener("pointerleave", () => { this.tip.hidden = true; });
     vp.addEventListener("dblclick", (e) => {
+      if (this.tool === "trace") { this.finishTrace(); return; }
       if (!this.page || this.tool !== "select") return;
       const r = vp.getBoundingClientRect();
       this.view = geo.zoomAt(this.view, 2, e.clientX - r.left, e.clientY - r.top);

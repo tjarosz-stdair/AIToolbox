@@ -86,8 +86,8 @@ public sealed class ArchiveTests(SqlFixture db) : IClassFixture<SqlFixture>, IDi
         {
             var id = await db.ScalarAsync<long>(
                 """
-                INSERT INTO ductwork.Entity (JobId, BuildingTypeId, ProducerId, ProcessingTaskId, DetectionId, Type, Size, Quantity, Method, Family, Confidence, SurfacedAs, ReviewLevelAtCreation, SheetViewId, BoxX0, BoxY0, BoxX1, BoxY1, Evidence)
-                OUTPUT inserted.EntityId VALUES (@j, @t, @p, @k, @d, 'Boot', '4x10x7', 1.5, 'Text', 'LabelFlagCount', 0.8125, 'Batch', 'Sensitive', @v, 1.25, 2.5, 3.75, 4.125, N'label “4x10” — ünïcode');
+                INSERT INTO ductwork.Entity (JobId, BuildingTypeId, ProducerId, ProcessingTaskId, DetectionId, Type, Size, Quantity, Method, Family, Confidence, SurfacedAs, ReviewLevelAtCreation, SheetViewId, BoxX0, BoxY0, BoxX1, BoxY1, Evidence, PathJson, PacksOverride, PackFlagAck)
+                OUTPUT inserted.EntityId VALUES (@j, @t, @p, @k, @d, 'Boot', '4x10x7', 1.5, 'Text', 'LabelFlagCount', 0.8125, 'Batch', 'Sensitive', @v, 1.25, 2.5, 3.75, 4.125, N'label “4x10” — ünïcode', N'[[1.5,2],[3,4.25]]', 2, N'short:2:40');
                 """, j, ("@t", type), ("@p", producer), ("@k", task), ("@d", "d" + i), ("@v", view));
             if (i == 1) firstEntity = id;
             await db.ExecAsync("INSERT INTO ductwork.EntityRevision (JobId, EntityId, RevisionNo, Action, ChangedBy, AfterJson) VALUES (@j, @e, 1, 'Added', 'tests', '{}');", j, ("@e", id));

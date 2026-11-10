@@ -801,3 +801,37 @@ test("PDF layers: listed by name, hidden ones remembered by name, storage failur
   assert.deepEqual([...loadHidden({ getItem() { throw new Error("blocked"); } })], []);             // blocked storage too
   assert.doesNotThrow(() => saveHidden(new Set(["a"]), { setItem() { throw new Error("blocked"); } }));
 });
+
+test("duct runs: the same length the server stores, the nearest segment, which view a point belongs to, and lines are hit by the line", async () => {
+  const g = await import("../../AIToolbox.Web/wwwroot/js/ductwork/geometry.js");
+  const path = [[0, 0], [720, 0], [720, 360]];
+  assert.equal(g.polylineLength(path), 1080);
+  assert.equal(g.feetFor(g.polylineLength(path), 48), 60);                          // the server stores 60.00 for this line at 1/4 inch = 1 foot
+  assert.equal(g.polylineLength([[5, 5]]), 0);
+  assert.deepEqual(g.polylineBox(path), { x0: 0, y0: 0, x1: 720, y1: 360 });
+
+  assert.equal(g.distanceToSegment([5, 3], [0, 0], [10, 0]), 3);
+  assert.equal(g.distanceToSegment([-3, 4], [0, 0], [10, 0]), 5);                    // beyond the end: the distance to the end point
+  assert.equal(g.distanceToSegment([3, 4], [0, 0], [0, 0]), 5);                      // a zero-length segment is a point
+  assert.equal(g.distanceToPolyline([725, 100], path), 5);
+
+  const square = [[0, 0], [100, 0], [100, 100], [0, 100]];
+  assert.equal(g.pointInPolygon([50, 50], square), true);
+  assert.equal(g.pointInPolygon([150, 50], square), false);
+  const views = [{ id: "page" }, { id: "big", polygon: [[0, 0], [1000, 0], [1000, 800], [0, 800]] }, { id: "small", polygon: [[100, 100], [300, 100], [300, 300], [100, 300]] }];
+  assert.equal(g.viewAt(views, [150, 150]).id, "small");                              // the smallest outline that holds the point
+  assert.equal(g.viewAt(views, [500, 500]).id, "big");
+  assert.equal(g.viewAt(views, [5000, 5000]).id, "page");                             // outside every outline: the whole-page view
+  assert.equal(g.viewAt([views[1]], [5000, 5000]), null);                             // and none if there is no whole-page view
+  assert.equal(g.viewAt([], [1, 1]), null);
+
+  // Hit-testing: a run is hit only by its line; the box around it does not swallow nearby items.
+  const view = { x: 0, y: 0, scale: 1 };
+  const run = { id: "run", path: [[0, 0], [100, 0]], box: { x0: 0, y0: 0, x1: 100, y1: 0 } };
+  const bigBox = { id: "box", box: { x0: 0, y0: 0, x1: 100, y1: 100 } };
+  assert.equal(g.hitTest(view, [bigBox, run], 50, 3)?.id, "run");                     // on the line (within 6 px): the line wins over the box under it
+  assert.equal(g.hitTest(view, [bigBox, run], 50, 50)?.id, "box");                    // away from the line: the box underneath
+  const lone = { id: "run2", path: [[0, 0], [100, 100]], box: { x0: 0, y0: 0, x1: 100, y1: 100 } };
+  assert.equal(g.hitTest(view, [lone], 90, 10), null);                                // inside its bounding box but far from the diagonal
+  assert.equal(g.hitTest(view, [lone], 52, 50)?.id, "run2");
+});

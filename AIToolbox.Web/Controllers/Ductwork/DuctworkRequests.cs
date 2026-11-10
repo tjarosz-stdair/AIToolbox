@@ -50,7 +50,8 @@ public sealed record WorkerFailRequest(string? WorkerName, string? Error, bool R
 // ---- review
 
 public sealed record EditEntityRequest(int ExpectedRevision, string? Reason, string? Type, string? Category, string? Tag, string? Size, string? Manufacturer, string? Model,
-    string? CustomerPartCode, decimal? Quantity, string? Unit, long? BuildingTypeId, bool ClearBuildingType, Guid? ViewId, bool ClearSheetView);
+    string? CustomerPartCode, decimal? Quantity, string? Unit, long? BuildingTypeId, bool ClearBuildingType, Guid? ViewId, bool ClearSheetView,
+    double[][]? Path = null, int? PacksOverride = null, bool ClearPacksOverride = false, string? PackFlagAck = null, bool ClearPackFlagAck = false);
 
 public sealed record SetReviewRequest(string? Status, int ExpectedRevision, string? Reason);
 
@@ -59,7 +60,7 @@ public sealed record SetDispositionRequest(string? Disposition, int ExpectedRevi
 public sealed record ReviewManyRequest(Guid[]? EntityIds, string? Status, string? Reason);
 
 public sealed record AddEntityRequest(string? Type, string? Category, string? Tag, string? Size, string? Manufacturer, string? Model, string? CustomerPartCode, decimal? Quantity,
-    string? Unit, long? BuildingTypeId, Guid? ViewId, string? Disposition, string? DispositionReason, double[]? Box, string? Evidence);
+    string? Unit, long? BuildingTypeId, Guid? ViewId, string? Disposition, string? DispositionReason, double[]? Box, string? Evidence, double[][]? Path = null);
 
 // ---- workers
 
