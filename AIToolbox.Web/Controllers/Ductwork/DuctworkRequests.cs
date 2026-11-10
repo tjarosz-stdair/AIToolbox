@@ -51,7 +51,8 @@ public sealed record WorkerFailRequest(string? WorkerName, string? Error, bool R
 
 public sealed record EditEntityRequest(int ExpectedRevision, string? Reason, string? Type, string? Category, string? Tag, string? Size, string? Manufacturer, string? Model,
     string? CustomerPartCode, decimal? Quantity, string? Unit, long? BuildingTypeId, bool ClearBuildingType, Guid? ViewId, bool ClearSheetView,
-    double[][]? Path = null, int? PacksOverride = null, bool ClearPacksOverride = false, string? PackFlagAck = null, bool ClearPackFlagAck = false);
+    double[][]? Path = null, int? PacksOverride = null, bool ClearPacksOverride = false, string? PackFlagAck = null, bool ClearPackFlagAck = false,
+    long? JobProductId = null, bool ClearJobProduct = false);
 
 public sealed record SetReviewRequest(string? Status, int ExpectedRevision, string? Reason);
 
@@ -60,7 +61,15 @@ public sealed record SetDispositionRequest(string? Disposition, int ExpectedRevi
 public sealed record ReviewManyRequest(Guid[]? EntityIds, string? Status, string? Reason);
 
 public sealed record AddEntityRequest(string? Type, string? Category, string? Tag, string? Size, string? Manufacturer, string? Model, string? CustomerPartCode, decimal? Quantity,
-    string? Unit, long? BuildingTypeId, Guid? ViewId, string? Disposition, string? DispositionReason, double[]? Box, string? Evidence, double[][]? Path = null);
+    string? Unit, long? BuildingTypeId, Guid? ViewId, string? Disposition, string? DispositionReason, double[]? Box, string? Evidence, double[][]? Path = null, long? JobProductId = null);
+
+// ---- products
+
+public sealed record CreateProductRequest(string? Name, string? ItemCode, string? Description, decimal? PackQuantity, string? PackUnit);
+
+public sealed record UpdateProductRequest(int ExpectedRevision, string? Name, string? ItemCode, string? Description, decimal? PackQuantity, string? PackUnit, bool? IsActive);
+
+public sealed record AssignProductRequest(Guid[]? EntityIds, long? ProductId);
 
 // ---- workers
 

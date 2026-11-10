@@ -11,18 +11,20 @@ import { truncationNotice } from "./paging.js";
 import { reviewSheets, outOfScopeReason } from "./sheet-scope.js";
 import { editSheetDialog } from "./sheet-edit.js";
 import { applyHidden, describeLayers, loadHidden, saveHidden, setLayer } from "./layers.js";
+import { productSelect, chosenProductId } from "./products-ui.js";
+import { packLabel } from "./products-model.js";
 
 const UNITS = ["EA", "LF", "SF"];
 
 export async function render(container, ctx) {
-  const [sheetsAll, entities, types] = await Promise.all([ctx.sheets(true), ctx.entities(true), ctx.buildingTypes(true)]);
+  const [sheetsAll, entities, types, products] = await Promise.all([ctx.sheets(true), ctx.entities(true), ctx.buildingTypes(true), ctx.products(true)]);
   // A sheet that was left out of the takeoff is not offered here, unless a person asked to see it or opened it by name (from the Drawings tab).
   const route = (location.hash.match(/^#\/review\/([^/]+)(?:\/calibrate\/([^/]+))?/) || []);
   const showOutOfScope = sheetsAll.some((s) => s.sheetId === route[1] && !s.inScope);
   const sheets = reviewSheets(sheetsAll, showOutOfScope);
 
   const st = {
-    ctx, sheets, allSheets: sheetsAll, entities, types, showOutOfScope,
+    ctx, sheets, allSheets: sheetsAll, entities, types, products, showOutOfScope,
     sheetId: null, selectedId: null, selection: new Set(), expanded: new Set(),
     filter: { statuses: new Set(), dispositions: new Set(), minConfidence: null, text: "", showRejected: false, thisSheetOnly: true },
     advance: true, tool: "select", calibrateViewId: null, viewer: null
@@ -261,12 +263,13 @@ export async function render(container, ctx) {
       model: h("input", { class: "form-control", value: entity.model || "", maxlength: 100 }),
       partCode: h("input", { class: "form-control", value: entity.customerPartCode || "", maxlength: 100 }),
       building: select([["", "Not assigned"], ...st.types.map((t) => [t.buildingTypeId, t.name])], entity.buildingTypeId ?? ""),
+      product: productSelect(ctx, st.products, entity.unit, entity.jobProductId ?? null),
       reason: h("input", { class: "form-control", maxlength: 400, placeholder: "Optional note on why" })
     };
     const result = await dialog({
       title: "Correct this item", wide: true,
       body: h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Quantity", f.quantity), field("Unit", f.unit), field("Building type", f.building),
-        field("Category", f.category), field("Manufacturer", f.manufacturer), field("Model", f.model), field("Part code", f.partCode), field("Note", f.reason)),
+        field("Category", f.category), field("Manufacturer", f.manufacturer), field("Model", f.model), field("Part code", f.partCode), field("Product", f.product, "What it is bought as. Packs are worked out from it on the Count sheet."), field("Note", f.reason)),
       actions: [{ label: "Cancel" }, { label: "Save", kind: "primary", validate: () => (!f.type.value.trim() ? "An item needs a type." : Number(f.quantity.value) < 0 ? "A quantity cannot be negative." : null) }]
     });
     if (result !== "Save") return;
@@ -274,7 +277,7 @@ export async function render(container, ctx) {
     const body = {
       expectedRevision: entity.revision, reason: f.reason.value.trim() || null, type: f.type.value, size: f.size.value, tag: f.tag.value, category: f.category.value, manufacturer: f.manufacturer.value,
       model: f.model.value, customerPartCode: f.partCode.value, quantity: Number(f.quantity.value), unit: f.unit.value, buildingTypeId: bt, clearBuildingType: bt === null && entity.buildingTypeId != null,
-      viewId: null, clearSheetView: false
+      viewId: null, clearSheetView: false, jobProductId: chosenProductId(f.product), clearJobProduct: chosenProductId(f.product) === null && entity.jobProductId != null
     };
     const updated = await ctx.edit(() => ctx.api.patch(`/jobs/${ctx.jobId}/entities/${entity.publicId}`, body));
     if (updated) applyUpdated(updated);
@@ -352,6 +355,7 @@ export async function render(container, ctx) {
       size: h("input", { class: "form-control", maxlength: 100, placeholder: "For example 7in, 4in, 6in" }),
       tag: h("input", { class: "form-control", maxlength: 100 }),
       building: select([["", "Not assigned"], ...st.types.map((t) => [t.buildingTypeId, t.name])], view.buildingTypeId ?? ""),
+      product: productSelect(ctx, st.products, "LF", null),
       note: h("input", { class: "form-control", maxlength: 1000, placeholder: "What you traced" })
     };
     const result = await dialog({
@@ -359,13 +363,13 @@ export async function render(container, ctx) {
       body: h("div", {},
         h("datalist", { id: "dw-run-types" }, RUN_TYPES.map((t) => h("option", { value: t }))),
         h("p", { class: "mb-2" }, h("strong", {}, `${feet.toFixed(2)} ft`), ` along the line you traced, at ${geo.scaleLabel(view.scaleRatio)} (view "${view.title}"). The saved length is measured again on the server.`),
-        h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Building type", f.building), field("Note", f.note))),
+        h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Building type", f.building), field("Product", f.product, "Optional. Packs are worked out from it."), field("Note", f.note))),
       actions: [{ label: "Cancel" }, { label: "Add run", kind: "primary", validate: () => (f.type.value.trim() ? null : "A run needs a type.") }]
     });
     if (result !== "Add run") return;
     const created = await ctx.edit(() => ctx.api.post(`/jobs/${ctx.jobId}/entities`, {
       type: f.type.value.trim(), size: f.size.value.trim() || null, tag: f.tag.value.trim() || null, unit: "LF", quantity: 1,
-      buildingTypeId: f.building.value === "" ? null : Number(f.building.value), viewId: view.viewId, path: points, evidence: f.note.value.trim() || null
+      buildingTypeId: f.building.value === "" ? null : Number(f.building.value), viewId: view.viewId, path: points, evidence: f.note.value.trim() || null, jobProductId: chosenProductId(f.product)
     }), { ok: "Run added." });
     if (!created) return;
     setEntities([...st.entities, created]);
@@ -623,6 +627,7 @@ export async function render(container, ctx) {
         h("div", { class: "d-flex justify-content-between align-items-start" }, h("h2", { class: "mb-1" }, model.itemLabel(e)), badge(e.reviewStatus, { Verified: "success", Rejected: "secondary", Manual: "primary" }[e.reviewStatus] || "warning")),
         h("div", { class: "text-muted small" }, `${fmtQty(e.quantity)} ${e.unit} · ${typeName || "no building type"} · ${sheet?.sheetNumber || e.sheetViewRef || "no sheet"}`),
         confidence,
+        e.jobProductId != null ? h("div", { class: "small mt-1", dataset: { productLine: "" } }, "Product: ", (() => { const p = st.products.find((x) => x.productId === e.jobProductId); return p ? `${p.name} (${packLabel(p)})` : "no longer on the list"; })()) : null,
         e.path ? h("div", { class: "small mt-1", dataset: { runLength: "" } }, h("strong", {}, `${fmtQty(e.quantity)} ft`), ` measured along ${e.path.length} points at the scale of its view. `,
           h("button", { class: "btn btn-link btn-sm p-0 align-baseline", type: "button", disabled: !can, onclick: () => retraceRun(e) }, "Trace again")) : null,
         h("dl", { class: "dw-facts" },

@@ -51,7 +51,7 @@ Steps 2 and 3 can be done before the new app is deployed. The migrations only ad
 
 ### 3.1 Apply the schema (once, on purpose)
 
-The schema is 16 migrations (`ductwork` schema, tables only: no stored procedures, functions or views). They are additive and checksummed; applying
+The schema is 17 migrations (`ductwork` schema, tables only: no stored procedures, functions or views). They are additive and checksummed; applying
 them twice is safe, and changing an applied migration is refused.
 
 From a machine with the repository and a login that can create objects in the database:
@@ -67,7 +67,7 @@ It prints which migrations it applied. `evalcli` never prints the connection str
 
 Take a backup first. Rolling back means restoring it: migrations have no "down".
 
-**Migration 0016 (duct runs) must be applied before the web build that traces runs is deployed.** The new build reads three new columns on `ductwork.Entity` (`PathJson`, `PacksOverride`, `PackFlagAck`), so running it against a database without 0016 breaks every item list. The older build is unaffected by 0016 (additive; the only other change widens one CHECK to allow the revision action `Rescaled`), so apply the migration first, then publish.
+**Migrations 0016 (duct runs) and 0017 (job products) must be applied before the web build that uses them is deployed.** The new build reads new columns on `ductwork.Entity` (`PathJson`, `PacksOverride`, `PackFlagAck`, `JobProductId`) and a new table (`ductwork.JobProduct`), so running it against a database without 0016 breaks every item list. The older build is unaffected by either (additive; the only other change widens one CHECK to allow the revision action `Rescaled`), so apply the migration first, then publish.
 
 ### 3.2 Give the app's login the grants it needs
 

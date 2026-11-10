@@ -60,6 +60,8 @@ public sealed record EntityRecord
     public int? PacksOverride { get; init; }
     /// <summary>The signature of the rounding flag a person has acknowledged.</summary>
     public string? PackFlagAck { get; init; }
+    /// <summary>The product from the job's list this item is bought as, if one has been chosen.</summary>
+    public long? JobProductId { get; init; }
 }
 
 public sealed record EntityFilter
@@ -162,7 +164,7 @@ public sealed class EntityRepository
         // The public ids of the view and sheet an item sits on, so a screen can place it without knowing internal ids.
         "(SELECT v.PublicId FROM ductwork.SheetView v WHERE v.SheetViewId = ductwork.Entity.SheetViewId), " +
         "(SELECT s.PublicId FROM ductwork.SheetView v JOIN ductwork.Sheet s ON s.SheetId = v.SheetId WHERE v.SheetViewId = ductwork.Entity.SheetViewId), " +
-        "PathJson, PacksOverride, PackFlagAck";
+        "PathJson, PacksOverride, PackFlagAck, JobProductId";
 
     internal static EntityRecord Map(SqlDataReader r) => new()
     {
@@ -202,7 +204,8 @@ public sealed class EntityRepository
         SheetId = r.IsDBNull(36) ? null : r.GetGuid(36),
         PathJson = S(r, 37),
         PacksOverride = r.IsDBNull(38) ? null : r.GetInt32(38),
-        PackFlagAck = S(r, 39)
+        PackFlagAck = S(r, 39),
+        JobProductId = r.IsDBNull(40) ? null : r.GetInt64(40)
     };
 
     private static string? S(SqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);

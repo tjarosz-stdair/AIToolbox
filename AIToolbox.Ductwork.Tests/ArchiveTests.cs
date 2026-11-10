@@ -101,6 +101,10 @@ public sealed class ArchiveTests(SqlFixture db) : IClassFixture<SqlFixture>, IDi
             OUTPUT inserted.RuleId VALUES (NEWID(), 1, 'Sheet', @j, @s, @j, 'Depth 7', '{}', '{}', 'Approved', @f, 'tests', 'tests', SYSUTCDATETIME());
             """, j, ("@s", sheet1), ("@f", finding));
         await db.ExecAsync("UPDATE ductwork.Entity SET ResolvedByRuleId = @r WHERE EntityId = @e;", ("@r", rule), ("@e", firstEntity));
+        // A product in the job's own list, and an item mapped to it: the archive must carry both and check the reference.
+        var product = await db.ScalarAsync<long>(
+            "INSERT INTO ductwork.JobProduct (JobId, ItemCode, Name, NameNormalized, PackQuantity, PackUnit, CreatedBy) OUTPUT inserted.ProductId VALUES (@j, N'FD7-25', N'7in flex, 25 ft bag', N'7in flex, 25 ft bag', 25, 'LF', 'tests');", j);
+        await db.ExecAsync("UPDATE ductwork.Entity SET JobProductId = @p WHERE EntityId = @e;", ("@p", product), ("@e", firstEntity));
         await db.ExecAsync("INSERT INTO ductwork.RuleApplication (JobId, RuleId, EntityId, EntityRevisionNo, BatchId, Change, AppliedBy) VALUES (@j, @r, @e, 1, NEWID(), 'size', 'tests');", j, ("@r", rule), ("@e", firstEntity));
 
         await new EditLockService(db.ConnectionString).ReleaseAsync(token, Ctx(Editor));
@@ -566,10 +570,14 @@ public sealed class ArchiveTests(SqlFixture db) : IClassFixture<SqlFixture>, IDi
             var path = ((FileStream)stream!).Name;
             await stream.DisposeAsync();
             await using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite);
+            // A block of bytes, not one: a single byte can land on a header field that nothing reads (which table is where changes as tables are added), but a block of
+            // this size always reaches compressed content, whatever the layout.
             file.Position = file.Length / 2;
-            var b = file.ReadByte();
+            var block = new byte[256];
+            var read = file.Read(block, 0, block.Length);
+            for (var i = 0; i < read; i++) block[i] ^= 0xFF;
             file.Position = file.Length / 2;
-            file.WriteByte((byte)(b ^ 0xFF));
+            file.Write(block, 0, read);
         }
 
         public Task<Stream?> OpenReadAsync(string key, CancellationToken ct) => inner.OpenReadAsync(key, ct);

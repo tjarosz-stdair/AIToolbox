@@ -39,6 +39,9 @@ public sealed record EntityEdit
     /// <summary>The signature of a rounding flag a person has seen and accepted. Cleared with <see cref="ClearPackFlagAck"/>.</summary>
     public string? PackFlagAck { get; init; }
     public bool ClearPackFlagAck { get; init; }
+    /// <summary>The product from the job's list the item is bought as.</summary>
+    public long? JobProductId { get; init; }
+    public bool ClearJobProduct { get; init; }
 }
 
 public sealed record NewManualEntity
@@ -60,6 +63,7 @@ public sealed record NewManualEntity
     public string? Evidence { get; init; }
     /// <summary>A traced duct run. When given, the item is a run: its unit is LF, its quantity is measured from the path and the view's scale, and its box is the path's bounding box.</summary>
     public IReadOnlyList<double[]>? Path { get; init; }
+    public long? JobProductId { get; init; }
 }
 
 public sealed record EntityRevisionRecord
@@ -173,6 +177,50 @@ public sealed class EntityReviewRepository
             return changed;
         }, editToken, requires: JobCapability.Edit);
 
+    // ------------------------------------------------------------------ product
+
+    /// <summary>
+    /// Maps many items to a product from the job's list (or takes the product off them), for example every item on one count line. Each item that changes
+    /// gets a revision of its own, so any one of them can be undone. An item counted in a unit the product is not sold in fails the whole request.
+    /// </summary>
+    public Task<int> SetProductManyAsync(long jobId, IReadOnlyList<long> entityIds, long? productId, EditToken editToken, AuditContext context, CancellationToken cancellationToken = default) =>
+        JobTxn.RunAsync(_open, jobId, context, cancellationToken, async t =>
+        {
+            RequirePerson(context, "choose a product");
+            t.RequireEditable();
+            if (entityIds.Count == 0) throw new JobRuleViolationException("No items were chosen.");
+            if (entityIds.Count > MaxBulk) throw new JobRuleViolationException($"At most {MaxBulk:N0} items can be changed at once.");
+            if (productId is { } wanted) await RequireOnJobAsync(t, "JobProduct", "ProductId", wanted, "product");
+
+            var changed = 0;
+            foreach (var id in entityIds.Distinct())
+            {
+                var current = await ReadAsync(t.Connection, t.Transaction, "WITH (UPDLOCK, ROWLOCK) WHERE EntityId = @id AND JobId = @j", t.Token, ("@id", id), ("@j", jobId))
+                    ?? throw new KeyNotFoundException($"Item {id} is not on this job.");
+                if (current.JobProductId == productId) continue;
+                if (productId is { } p) await RequireProductFitsAsync(t, p, current.Unit);
+                await ApplyAsync(t, current, StateOf(current) with { JobProductId = productId }, "Edited", productId is null ? "Product removed." : "Mapped to a product.", null, null, null);
+                changed++;
+            }
+
+            await t.AuditAtCurrentVersionAsync(new AuditEntry("review", "entity.product-many", productId is null ? $"Took the product off {changed} item(s)." : $"Mapped {changed} item(s) to a product.", "Job",
+                t.Job.PublicId.ToString("D"), null, JobRepository.Json(new() { ["productId"] = productId, ["changed"] = changed, ["requested"] = entityIds.Count })));
+            return changed;
+        }, editToken, requires: JobCapability.Edit);
+
+    private static async Task RequireProductFitsAsync(JobTxn t, long productId, QuantityUnit itemUnit)
+    {
+        await using var command = t.Connection.CreateCommand();
+        command.Transaction = t.Transaction;
+        command.CommandText = "SELECT JobId, PackUnit, Name, IsActive FROM ductwork.JobProduct WHERE ProductId = @id;";
+        command.Parameters.AddWithValue("@id", productId);
+        await using var reader = await command.ExecuteReaderAsync(t.Token);
+        if (!await reader.ReadAsync(t.Token) || reader.GetInt64(0) != t.Job.JobId) throw new JobRuleViolationException("That product is not on this job.");
+        var unit = Enum.Parse<QuantityUnit>(reader.GetString(1));
+        if (!reader.GetBoolean(3)) throw new JobRuleViolationException($"The product \"{reader.GetString(2)}\" is switched off. Turn it on, or choose another.");
+        if (unit != itemUnit) throw new JobRuleViolationException($"The product \"{reader.GetString(2)}\" is sold in {unit}, but this item is counted in {itemUnit}.");
+    }
+
     // ------------------------------------------------------------------ disposition
 
     /// <summary>What to do about the item: count it, leave it out, treat it as furnished by the factory, or leave the decision open. Leaving it out needs a reason.</summary>
@@ -263,6 +311,11 @@ public sealed class EntityReviewRepository
             if (edit.ClearPackFlagAck) state = state with { PackFlagAck = null };
             else if (edit.PackFlagAck is { } ack) state = state with { PackFlagAck = Clean(ack, 100) };
 
+            if (edit.ClearJobProduct) state = state with { JobProductId = null };
+            else if (edit.JobProductId is { } product) state = state with { JobProductId = product };
+            // A product is sold in one unit, so it can only go on items counted in that unit. Checked last, against the unit the item will have.
+            if (state.JobProductId is { } chosen && (chosen != current.JobProductId || state.Unit != current.Unit)) await RequireProductFitsAsync(t, chosen, state.Unit);
+
             // Changing what an item is, or how many, is an override of what the detector said. Placing it is not.
             if (contentChanged && current.ResolutionSource is ResolutionSource.Detector or ResolutionSource.Rule)
                 state = state with { ResolutionSource = ResolutionSource.Override, ResolvedByRuleId = null };
@@ -307,6 +360,8 @@ public sealed class EntityReviewRepository
                 pathJson = RunMeasure.ToJson(path);
             }
 
+            if (item.JobProductId is { } chosenProduct) await RequireProductFitsAsync(t, chosenProduct, unit);
+
             var taskId = await ManualTaskAsync(t, producerId, context.ActorEmail!);
             await using var command = t.Connection.CreateCommand();
             command.Transaction = t.Transaction;
@@ -314,10 +369,10 @@ public sealed class EntityReviewRepository
                 """
                 INSERT INTO ductwork.Entity (JobId, BuildingTypeId, ProducerId, ProcessingTaskId, DetectionId, Type, Category, Tag, Size, Manufacturer, Model, CustomerPartCode,
                     Quantity, Unit, Method, Family, Confidence, SurfacedAs, ReviewLevelAtCreation, ReviewStatus, Disposition, DispositionReason, ResolutionSource, SheetViewId,
-                    BoxX0, BoxY0, BoxX1, BoxY1, Evidence, PathJson)
+                    BoxX0, BoxY0, BoxX1, BoxY1, Evidence, PathJson, JobProductId)
                 OUTPUT INSERTED.EntityId
                 VALUES (@j, @bt, @p, @task, @det, @type, @cat, @tag, @size, @man, @model, @part, @qty, @unit, 'Manual', NULL, 1, 'Batch', @level, 'Manual', @disp, @why, 'UserAdded', @sv,
-                    @x0, @y0, @x1, @y1, @ev, @path);
+                    @x0, @y0, @x1, @y1, @ev, @path, @product);
                 """;
             void P(string name, object? value) => command.Parameters.AddWithValue(name, value ?? DBNull.Value);
             P("@j", jobId); P("@bt", item.BuildingTypeId); P("@p", producerId); P("@task", taskId); P("@det", "manual-" + Guid.NewGuid().ToString("N"));
@@ -325,7 +380,7 @@ public sealed class EntityReviewRepository
             P("@man", Clean(item.Manufacturer, 100)); P("@model", Clean(item.Model, 100)); P("@part", Clean(item.CustomerPartCode, 100));
             P("@qty", quantity); P("@unit", unit.ToString()); P("@level", t.Job.ReviewLevel.ToString()); P("@disp", item.Disposition.ToString());
             P("@why", item.Disposition is Disposition.Excluded or Disposition.FactoryFurnished ? why : null); P("@sv", item.SheetViewId);
-            P("@x0", box?.X0); P("@y0", box?.Y0); P("@x1", box?.X1); P("@y1", box?.Y1); P("@ev", Clean(item.Evidence, 1000)); P("@path", pathJson);
+            P("@x0", box?.X0); P("@y0", box?.Y0); P("@x1", box?.X1); P("@y1", box?.Y1); P("@ev", Clean(item.Evidence, 1000)); P("@path", pathJson); P("@product", item.JobProductId);
             var id = Convert.ToInt64(await command.ExecuteScalarAsync(t.Token), CultureInfo.InvariantCulture);
 
             var created = (await ReadAsync(t.Connection, t.Transaction, "WHERE EntityId = @id", t.Token, ("@id", id)))!;
@@ -417,6 +472,7 @@ public sealed class EntityReviewRepository
         public string? PathJson { get; init; }
         public int? PacksOverride { get; init; }
         public string? PackFlagAck { get; init; }
+        public long? JobProductId { get; init; }
     }
 
     private static EntityState StateOf(EntityRecord e) => new()
@@ -424,7 +480,7 @@ public sealed class EntityReviewRepository
         BuildingTypeId = e.BuildingTypeId, SheetViewId = e.SheetViewId, Type = e.Type, Category = e.Category, Tag = e.Tag, Size = e.Size, Manufacturer = e.Manufacturer,
         Model = e.Model, CustomerPartCode = e.CustomerPartCode, Quantity = e.Quantity, Unit = e.Unit, ReviewStatus = e.ReviewStatus, Disposition = e.Disposition,
         DispositionReason = e.DispositionReason, ResolutionSource = e.ResolutionSource, ResolvedByRuleId = e.ResolvedByRuleId,
-        PathJson = e.PathJson, PacksOverride = e.PacksOverride, PackFlagAck = e.PackFlagAck
+        PathJson = e.PathJson, PacksOverride = e.PacksOverride, PackFlagAck = e.PackFlagAck, JobProductId = e.JobProductId
     };
 
     private static async Task<EntityRecord> ApplyAsync(JobTxn t, EntityRecord current, EntityState after, string action, string? reason, int? undoOf, string? summary, string? auditAction)
@@ -435,13 +491,13 @@ public sealed class EntityReviewRepository
             UPDATE ductwork.Entity
             SET BuildingTypeId = @bt, SheetViewId = @sv, Type = @type, Category = @cat, Tag = @tag, Size = @size, Manufacturer = @man, Model = @model, CustomerPartCode = @part,
                 Quantity = @qty, Unit = @unit, ReviewStatus = @rs, Disposition = @disp, DispositionReason = @why, ResolutionSource = @res, ResolvedByRuleId = @rule, Revision = @next,
-                PathJson = @path, PacksOverride = @packs, PackFlagAck = @ack
+                PathJson = @path, PacksOverride = @packs, PackFlagAck = @ack, JobProductId = @product
             WHERE EntityId = @id AND Revision = @cur;
             """, t.Token,
             ("@bt", after.BuildingTypeId), ("@sv", after.SheetViewId), ("@type", after.Type), ("@cat", after.Category), ("@tag", after.Tag), ("@size", after.Size),
             ("@man", after.Manufacturer), ("@model", after.Model), ("@part", after.CustomerPartCode), ("@qty", after.Quantity), ("@unit", after.Unit.ToString()),
             ("@rs", after.ReviewStatus.ToString()), ("@disp", after.Disposition.ToString()), ("@why", after.DispositionReason), ("@res", after.ResolutionSource.ToString()), ("@rule", after.ResolvedByRuleId),
-            ("@path", after.PathJson), ("@packs", after.PacksOverride), ("@ack", after.PackFlagAck),
+            ("@path", after.PathJson), ("@packs", after.PacksOverride), ("@ack", after.PackFlagAck), ("@product", after.JobProductId),
             ("@next", next), ("@id", current.EntityId), ("@cur", current.Revision));
         if (moved == 0) throw new EntityConflictException(current.Revision, current.Revision + 1);
 

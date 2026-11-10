@@ -71,6 +71,7 @@ export function createState() {
     dispositionReason: null, resolvedByRuleId: null, viewId: null, sheetId: null, ...over
   });
   return {
+    products: [],
     violations: [], calls: [], lockHeld: false, fencing: 0,
     job: { jobId: 1, publicId: "j1", name: "Whiteland Apartments", customerName: "Acme", projectName: "Phase 2", siteAddress: "1 Main St", ownerEmail: "owner@example.com", state: "Draft", completionVersion: 0, stateVersion: 3,
       reviewLevel: "Sensitive", baselineManualHours: null, createdUtc: iso, createdBy: "owner@example.com", updatedUtc: iso },
@@ -123,7 +124,7 @@ export function startServer(state = createState()) {
         state.uploads.set("stuck2", { id: "stuck2", total: 8000, received: 4096, chunk: 4096, name: "half-sent.pdf", bytes: [], stalled: true, idle: 3000, by: "ed@example.com" });
         return json(res, 200, { seeded: 2 });
       }
-      if (p === "/__state") return json(res, 200, { violations: state.violations, calls: state.calls, entities: state.entities, tasks: state.tasks, lockHeld: state.lockHeld, job: state.job, uploads: [...state.uploads.values()].map((u) => ({ id: u.id, received: u.received, total: u.total })), files: state.files, sheets: state.sheets, types: state.types, findings: state.findings, rules: state.rules, tags: state.tags, approvals: state.approvals, steps: state.steps });
+      if (p === "/__state") return json(res, 200, { violations: state.violations, calls: state.calls, entities: state.entities, tasks: state.tasks, lockHeld: state.lockHeld, job: state.job, uploads: [...state.uploads.values()].map((u) => ({ id: u.id, received: u.received, total: u.total })), files: state.files, sheets: state.sheets, types: state.types, findings: state.findings, rules: state.rules, tags: state.tags, approvals: state.approvals, steps: state.steps, products: state.products });
       if (p === "/Ductwork") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("jobs")); }
       if (/^\/Ductwork\/Jobs\/\d+$/.test(p)) { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("job", "", url.searchParams)); }
       if (p === "/Ductwork/Archives") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("archives")); }
@@ -195,6 +196,7 @@ export function startServer(state = createState()) {
         return json(res, 200, { items, total: state.entities.length, pageSize: size, nextAfter: rest.length > size ? items[items.length - 1].entityId : null });
       }
       if (route === "/jobs/1/building-types") return json(res, 200, state.types);
+      if (route === "/jobs/1/products") return json(res, 200, state.products.map((p) => ({ ...p, itemCount: state.entities.filter((e) => e.jobProductId === p.productId).length })));
       if (route === "/jobs/1/findings") return json(res, 200, state.findings);
       if (route === "/jobs/1/rules") return json(res, 200, state.rules);
       if ((r = m(/^\/jobs\/1\/rules\/([^/]+)\/preview$/))) return json(res, 200, { changes: [{ entityId: 2, entityPublicId: "e2", item: "Boot 4x12x7", change: "size 4x12 -> 4x12x7" }], skipped: [], conflicts: [] });
@@ -271,14 +273,27 @@ export function startServer(state = createState()) {
     }
     if (method === "POST" && (r = m(/^\/jobs\/1\/entities\/([^/]+)\/undo$/))) { const e = entity(r[1]); return json(res, 200, bump(e, { reviewStatus: "Proposed" })); }
     if (method === "POST" && route === "/jobs/1/undo") { const e = state.entities.find((x) => x.revision > 1) || state.entities[0]; return json(res, 200, bump(e, { reviewStatus: "Proposed" })); }
-    if (method === "PATCH" && (r = m(/^\/jobs\/1\/entities\/([^/]+)$/))) { const e = entity(r[1]); const b = bodyJson(); const run = b.path ? runFields(b.path, b.viewId || e.viewId) : {}; return json(res, 200, bump(e, { size: b.size ?? e.size, quantity: b.quantity ?? e.quantity, ...(b.path ? { path: b.path, quantity: run.quantity, box: { x0: run.box[0], y0: run.box[1], x1: run.box[2], y1: run.box[3] } } : {}) })); }
+    if (method === "PATCH" && (r = m(/^\/jobs\/1\/entities\/([^/]+)$/))) { const e = entity(r[1]); const b = bodyJson(); const run = b.path ? runFields(b.path, b.viewId || e.viewId) : {}; return json(res, 200, bump(e, { size: b.size ?? e.size, quantity: b.quantity ?? e.quantity, ...(b.jobProductId != null ? { jobProductId: b.jobProductId } : {}), ...(b.clearJobProduct ? { jobProductId: null } : {}), ...(b.path ? { path: b.path, quantity: run.quantity, box: { x0: run.box[0], y0: run.box[1], x1: run.box[2], y1: run.box[3] } } : {}) })); }
     if (method === "POST" && route === "/jobs/1/entities") {
       const b = bodyJson();
       if (b.path) Object.assign(b, runFields(b.path, b.viewId));
       const e = { entityId: state.nextEntity, publicId: `e${state.nextEntity++}`, jobId: 1, buildingTypeId: b.buildingTypeId, type: b.type, size: b.size, tag: b.tag, quantity: b.quantity, unit: b.unit, method: "Manual", family: null, confidence: 1,
-        reviewStatus: "Manual", disposition: "Included", resolutionSource: "UserAdded", isStale: false, sheetViewRef: null, box: { x0: b.box[0], y0: b.box[1], x1: b.box[2], y1: b.box[3] }, path: b.path || null, evidence: b.evidence, revision: 1, viewId: b.viewId, sheetId: "s1" };
+        reviewStatus: "Manual", disposition: "Included", resolutionSource: "UserAdded", isStale: false, sheetViewRef: null, box: { x0: b.box[0], y0: b.box[1], x1: b.box[2], y1: b.box[3] }, path: b.path || null, jobProductId: b.jobProductId ?? null, evidence: b.evidence, revision: 1, viewId: b.viewId, sheetId: "s1" };
       state.entities.push(e);
       return json(res, 201, e);
+    }
+    if (method === "POST" && route === "/jobs/1/products") {
+      const b = bodyJson();
+      const p = { productId: state.products.length + 1, name: b.name, itemCode: b.itemCode, description: b.description, packQuantity: b.packQuantity, packUnit: b.packUnit, source: "Manual", isActive: true, revision: 1 };
+      state.products.push(p);
+      return json(res, 201, p);
+    }
+    if (method === "PATCH" && (r = m(/^\/jobs\/1\/products\/(\d+)$/))) {
+      const b = bodyJson();
+      const p = state.products.find((x) => x.productId === Number(r[1]));
+      for (const k of ["name", "itemCode", "description", "packQuantity", "packUnit", "isActive"]) if (b[k] !== undefined && b[k] !== null) p[k] = b[k];
+      p.revision++;
+      return json(res, 200, p);
     }
     if (method === "POST" && (r = m(/^\/jobs\/1\/sheets\/([^/]+)\/views$/))) {
       const b = bodyJson(); const sheet = state.sheets.find((s) => s.sheetId === r[1]); const v = { viewId: `v${sheet.views.length + 1}`, title: b.title, floor: b.floor, type: b.type, buildingTypeId: b.buildingTypeId, polygon: null, scaleRatio: null, scaleMethod: null, scaleCalibration: null, scaleSetBy: null, scaleSetUtc: null, extractionMethod: "Manual" };

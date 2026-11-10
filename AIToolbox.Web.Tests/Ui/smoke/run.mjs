@@ -280,6 +280,45 @@ try {
     await s.waitFor("document.body.innerText.includes('has no scale set')", 5000, "the no-scale message");
   });
 
+  await step("a product is added on Setup, and another is added on the fly while correcting an item, which then uses it", async () => {
+    const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
+    const fillDialog = (values) => s.eval(`(() => { const d = [...document.querySelectorAll('.dw-dialog')].pop(); const inputs = d.querySelectorAll('input.form-control'); const set = (i, v) => { inputs[i].value = v; inputs[i].dispatchEvent(new Event('input', { bubbles: true })); }; ${values}; })()`);
+    const saveDialog = (label) => s.eval(`[...[...document.querySelectorAll('.dw-dialog')].pop().querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+
+    // Setup tab: add a product the ordinary way.
+    await tab("setup", "Products", "No products yet");
+    await s.eval("[...document.querySelectorAll('[data-products] button')].find((b) => b.textContent === 'Add product').click()");
+    await s.waitFor("document.querySelector('.dw-dialog')?.innerText.includes('Add a product')", 4000, "the Add a product dialog");
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Save').click()");
+    await s.waitFor("document.querySelector('.dw-dialog-error')?.innerText.includes('needs a name')", 4000, "the name to be asked for");
+    await fillDialog("set(0, '7in flex duct, 25 ft bag'); set(1, 'FD7-25'); set(3, '25')");
+    await s.eval("(() => { const sel = [...document.querySelectorAll('.dw-dialog')].pop().querySelector('select'); sel.value = 'LF'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await saveDialog("Save");
+    await wait(async () => (await state()).products.length === 1, "the product to reach the server");
+    await s.waitFor("document.querySelector('[data-products]')?.innerText.includes('25 LF per pack')", 5000, "the product in the list");
+
+    // Review: correct an item (counted each) and add a product from the select. The new product's unit is the item's unit, and it is chosen at once.
+    await tab("review", "To review");
+    for (let i = 0; i < 4 && !(await s.eval("!!document.querySelector('[data-id=\"e2\"]')")); i++) await s.eval("(() => { const t = document.querySelector('.dw-twisty[aria-expanded=\"false\"]'); if (t) t.click(); })()");
+    await s.waitFor("!!document.querySelector('[data-id=\"e2\"]')", 8000, "item e2 in the tree");
+    await s.click("[data-id='e2']");
+    await s.waitFor("document.querySelector('.dw-itempanel')?.innerText.includes('Correct')", 5000, "the item panel");
+    await s.eval("[...document.querySelectorAll('.dw-itempanel button')].find((b) => b.textContent.startsWith('Correct')).click()");
+    await s.waitFor("document.querySelector('.dw-dialog')?.innerText.includes('Correct this item')", 4000, "the Correct dialog");
+    // The LF bag is not offered for an item counted each; adding a new one from the list is.
+    const offered = await s.eval("[...document.querySelectorAll('.dw-dialog select')].flatMap((sel) => [...sel.options].map((o) => o.textContent)).some((t) => t.includes('7in flex duct'))");
+    if (offered) throw new Error("A product sold by the foot was offered for an item counted each.");
+    await s.eval("(() => { const sel = [...document.querySelectorAll('.dw-dialog select')].find((x) => [...x.options].some((o) => o.textContent === 'Add new product…')); sel.value = '__new__'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await s.waitFor("[...document.querySelectorAll('.dw-dialog')].length === 2 && document.querySelectorAll('.dw-dialog')[1].innerText.includes('Add a product')", 4000, "the Add a product dialog on top");
+    await fillDialog("set(0, 'Boot 4x12x7, each'); set(3, '1')");
+    await saveDialog("Save");
+    await wait(async () => (await state()).products.length === 2, "the second product to reach the server");
+    await s.waitFor("[...document.querySelectorAll('.dw-dialog')].length === 1", 4000, "the Add a product dialog to close");
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Save').click()");
+    await wait(async () => (await state()).entities.find((e) => e.publicId === "e2").jobProductId === 2, "the item to be mapped to the new product");
+    await s.waitFor("document.querySelector('[data-product-line]')?.innerText.includes('Boot 4x12x7, each')", 5000, "the product on the item panel");
+  });
+
   await step("a sheet is edited from Review, says where it went when left out, and can be brought back", async () => {
     const first = (await state()).sheets[0];
     const id = first.sheetId, title0 = first.title || "";

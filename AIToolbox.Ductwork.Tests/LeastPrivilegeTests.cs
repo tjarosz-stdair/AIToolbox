@@ -111,6 +111,16 @@ public sealed class LeastPrivilegeTests(SqlFixture db) : IClassFixture<SqlFixtur
         Assert.Equal(5, (await new EntityRepository(Restricted).ListByJobAsync(job.JobId)).Count);
         Assert.Equal(5, (await new CountSheetRepository(Restricted).BuildAsync(job.JobId)).Blocks.SelectMany(b => b.Lines).Sum(l => l.EntityCount));
 
+        // The duct-run slices: the job's product list, mapping items to a product, and an item's pack choices, all as the restricted user (an owner-context test cannot see a missing grant).
+        var products = new JobProductRepository(Restricted);
+        var product = await products.CreateAsync(job.JobId, new NewJobProduct { Name = "Least privilege box", PackQuantity = 5, PackUnit = QuantityUnit.EA }, token, Ctx(Editor));
+        var review = new EntityReviewRepository(Restricted);
+        var items = await new EntityRepository(Restricted).ListByJobAsync(job.JobId);
+        Assert.Equal(2, await review.SetProductManyAsync(job.JobId, items.Take(2).Select(i => i.EntityId).ToList(), product.ProductId, token, Ctx(Editor)));
+        var chosen = await review.EditAsync(items[0].EntityId, new EntityEdit { PacksOverride = 3, PackFlagAck = "orange:3" }, (await review.GetAsync(items[0].EntityId))!.Revision, null, token, Ctx(Editor));
+        Assert.Equal((3, "orange:3", product.ProductId), (chosen.PacksOverride, chosen.PackFlagAck, chosen.JobProductId));
+        Assert.Equal(2, (await products.GetAsync(product.ProductId))!.ItemCount);
+
         // What the status page and the live progress read.
         var status = new StatusRepository(Restricted);
         Assert.Contains((await status.GetActivityAsync()).OpenJobs, j => j.JobId == job.JobId);

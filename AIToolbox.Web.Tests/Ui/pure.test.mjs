@@ -835,3 +835,31 @@ test("duct runs: the same length the server stores, the nearest segment, which v
   assert.equal(g.hitTest(view, [lone], 90, 10), null);                                // inside its bounding box but far from the diagonal
   assert.equal(g.hitTest(view, [lone], 52, 50)?.id, "run2");
 });
+
+test("products: which ones an item can be bought as, how a pack reads, and the form is checked before it is sent", async () => {
+  const { productsFor, productOptions, packLabel, productForm, NEW_PRODUCT } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/products-model.js");
+  const bag = { productId: 1, name: "7in flex, 25 ft bag", packQuantity: 25, packUnit: "LF", isActive: true };
+  const box = { productId: 2, name: "Boot 4x10x7", packQuantity: 1, packUnit: "EA", isActive: true };
+  const old = { productId: 3, name: "Old 50 ft box", packQuantity: 50, packUnit: "LF", isActive: false };
+  const all = [bag, box, old];
+
+  assert.equal(packLabel(bag), "25 LF per pack");
+  assert.equal(packLabel({ packQuantity: 12.5, packUnit: "SF" }), "12.5 SF per pack");
+  assert.equal(packLabel({ packQuantity: 0.25, packUnit: "LF" }), "0.25 LF per pack");
+
+  assert.deepEqual(productsFor(all, "LF").map((p) => p.productId), [1]);                         // only active products sold in the item's unit
+  assert.deepEqual(productsFor(all, "EA").map((p) => p.productId), [2]);
+  assert.deepEqual(productsFor(all, "LF", 3).map((p) => p.productId), [1, 3]);                   // a switched-off product the item already has stays visible, sorted by name
+  assert.deepEqual(productsFor(all, null).map((p) => p.productId), [2, 1].sort((a, b) => all.find((p) => p.productId === a).name.localeCompare(all.find((p) => p.productId === b).name)));
+  const options = productOptions(all, "LF", 3);
+  assert.deepEqual(options[0], ["", "No product chosen"]);
+  assert.deepEqual(options.at(-1), [NEW_PRODUCT, "Add new product…"]);
+  assert.match(options.find(([v]) => v === "3")[1], /\(off\)$/);
+  assert.equal(productOptions(all, "LF", null, { allowNew: false }).some(([v]) => v === NEW_PRODUCT), false);
+
+  assert.equal(productForm({ name: "  ", packQuantity: 5, packUnit: "EA" }).error, "A product needs a name.");
+  assert.equal(productForm({ name: "x", packQuantity: 0, packUnit: "EA" }).error, "A pack must hold more than zero.");
+  assert.equal(productForm({ name: "x", packQuantity: "abc", packUnit: "EA" }).error, "A pack must hold more than zero.");
+  assert.equal(productForm({ name: "x", packQuantity: 5, packUnit: "yards" }).error, "Choose what the pack is measured in.");
+  assert.deepEqual(productForm({ name: " Bag ", itemCode: " ", description: "", packQuantity: "25", packUnit: "LF" }).body, { name: "Bag", itemCode: null, description: null, packQuantity: 25, packUnit: "LF" });
+});

@@ -3,19 +3,48 @@
 
 import { h, clear, field, select, badge, dialog, confirmDialog, titleCase } from "./util.js";
 import { STANDARD_SCALES, scaleLabel } from "./geometry.js";
+import { productDialog } from "./products-ui.js";
+import { packLabel } from "./products-model.js";
 
 const KINDS = ["UnitType", "Building", "CommonArea", "Other"];
 const VIEW_TYPES = ["Plan", "Section", "Elevation", "Detail", "Schedule", "Riser", "Other"];
 
 export async function render(container, ctx) {
   const paint = async () => {
-    const [types, sheets] = await Promise.all([ctx.buildingTypes(true), ctx.sheets(true)]);
+    const [types, sheets, products] = await Promise.all([ctx.buildingTypes(true), ctx.sheets(true), ctx.products(true)]);
     clear(container);
-    container.append(typesCard(ctx, types, paint), viewsCard(ctx, sheets, types, paint));
+    container.append(typesCard(ctx, types, paint), viewsCard(ctx, sheets, types, paint), productsCard(ctx, products, paint));
   };
 
   await paint();
   return { refresh: paint };
+}
+
+// ------------------------------------------------------------------ products
+
+/** The products this job's items are bought as. Typed in for now; each item (or each count line) is mapped to one, and the totals page works out packs from it. */
+function productsCard(ctx, products, repaint) {
+  const can = ctx.canChange;
+  const rows = products.map((p) => h("tr", { class: p.isActive ? "" : "text-muted", dataset: { productRow: p.productId } },
+    h("td", {}, h("strong", {}, p.name), p.description ? h("div", { class: "small text-muted" }, p.description) : null),
+    h("td", {}, p.itemCode || h("span", { class: "text-muted" }, "none")),
+    h("td", {}, packLabel(p)),
+    h("td", {}, p.source === "P21" ? badge("ERP", "info") : badge("typed in", "light")),
+    h("td", {}, `${p.itemCount} item${p.itemCount === 1 ? "" : "s"}`),
+    h("td", { class: "text-end" }, h("div", { class: "d-flex gap-1 justify-content-end" },
+      h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: !can, onclick: async () => { if (await productDialog(ctx, p)) repaint(); } }, "Edit"),
+      h("button", {
+        class: "btn btn-outline-secondary btn-sm", type: "button", disabled: !can,
+        title: p.isActive ? "Switch off: it is no longer offered for new items, and items that use it keep it" : "Switch on again",
+        onclick: async () => { if (await ctx.edit(() => ctx.api.patch(`/jobs/${ctx.jobId}/products/${p.productId}`, { expectedRevision: p.revision, isActive: !p.isActive }), { ok: p.isActive ? "Switched off." : "Switched on." })) { ctx.invalidate("products"); repaint(); } }
+      }, p.isActive ? "Switch off" : "Switch on")))));
+
+  return h("div", { class: "dw-card", dataset: { products: "" } },
+    h("div", { class: "d-flex justify-content-between align-items-center" }, h("h2", {}, "Products"),
+      h("button", { class: "btn btn-primary btn-sm", type: "button", disabled: !can, onclick: async () => { if (await productDialog(ctx, null)) repaint(); } }, "Add product")),
+    h("p", { class: "text-muted small" }, "What the items on this job are bought as, for example a 25 ft bag of 7 in flex duct. Map an item (or a whole line on the Count sheet) to a product and the totals work out how many packs it needs. For now products are typed in; later they can be looked up from the ERP."),
+    products.length ? h("table", { class: "table table-sm align-middle" }, h("thead", {}, h("tr", {}, ["Name", "Item code", "Pack", "Source", "Used by", ""].map((x) => h("th", {}, x)))), h("tbody", {}, rows))
+      : h("p", { class: "text-muted" }, "No products yet. Add one here, or choose Add new product when you map an item."));
 }
 
 // ------------------------------------------------------------------ building types
