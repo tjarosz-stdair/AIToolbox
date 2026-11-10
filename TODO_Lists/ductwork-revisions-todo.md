@@ -49,6 +49,25 @@ E. **Items the detector does not count** (question 1.8): roof jacks, roof cap, d
 F. **Legend / worksheet discrepancy** (question 1.5): confirm by eye; if the detector is wrong, add the case to the development gold set.
 G. **Markup layers as a data source.** Optional-content layers and their names are readable and free. Decide whether the sheet reader should record "this sheet has added markup layers (names)" so a person is told, and the duplicates of its geometry are not counted as drawing content.
 
+## 2b. Editing a sheet's details from where you are looking at it (user request, first real job)
+
+Problem: after identify-sheets, a sheet's title, number and kind can only be changed on the **Drawings** tab, but that tab cannot show what is on the sheet; its **Open** button jumps to the Review tab. So a person has to look on one tab and edit on another.
+
+Wanted:
+
+1. An **Edit sheet** button (modal) on the Review tab, next to the sheet being viewed, that edits **Title, Sheet number and Kind**, and also **In scope** (see below). Keep the Drawings tab's inline editing as well. The modal saves through the same sheet-update endpoint, so the audit trail and the edit lock apply unchanged; nothing new is needed on the server for this.
+2. Consider the same modal from the Drawings tab row so both tabs offer one editor.
+3. Discipline is also read and editable today (not shown on the Drawings tab as a column). Decide whether the modal should show it, since it feeds the in-scope default.
+
+**What "In scope" means (answer for the user):** it says whether a page is part of the takeoff. The checkbox is on automatically for a page with no discipline named or a mechanical/HVAC one, and off for pages of other disciplines (architectural, electrical, and so on) and for duplicate copies of a page. A page that is **not** in scope is:
+- left out of the Review tab's sheet list (so you cannot review or edit its items there),
+- skipped by the detectors (residential labels, schedule reading),
+- not offered for hosted vision,
+- not offered for building-type view assignment on the Setup tab.
+A person can switch it back on at any time, including for a duplicate.
+
+Design point to settle with the end user: because out-of-scope sheets are hidden from Review, putting the checkbox only "raw on the Review tab" would hide the sheet the moment it is switched off, leaving no way to switch it back on from there. Options: (a) the modal on Review, with a confirm that the sheet will disappear from the list, and a "show out-of-scope sheets" toggle in the sheet picker; (b) keep the checkbox on the Drawings tab only and put it in the modal too. Recommendation: (a) plus the modal. Also consider a clearer label than "In scope" (for example "Include in takeoff") with a tooltip giving the above.
+
 ## 3. Smaller revisions already known
 
 - Upgrade browser-recorded placeholder pages in place (today a job that already holds them keeps them; a new job is the workaround).
