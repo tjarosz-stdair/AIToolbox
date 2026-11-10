@@ -125,6 +125,10 @@ public sealed class LeastPrivilegeTests(SqlFixture db) : IClassFixture<SqlFixtur
         await countSettings.SetLineWasteAsync(job.JobId, "|||boot|4x10x7||||ea|" + product.ProductId, 5, token, Ctx(Editor));
         Assert.Equal(5m, (await countSettings.GetAsync(job.JobId)).LineWastePercent.Values.Single());
         Assert.Equal(10m, (await new CountSheetRepository(Restricted).BuildAsync(job.JobId)).Settings.DefaultWastePercent);
+        var runLayers = new RunLayerRepository(Restricted);
+        var layer = await runLayers.CreateAsync(job.JobId, "Flex duct 7in", null, token, Ctx(Editor));
+        Assert.Equal(layer.RunLayerId, Assert.Single(await runLayers.ListByJobAsync(job.JobId)).RunLayerId);
+        Assert.True(await runLayers.DeleteAsync(layer.RunLayerId, token, Ctx(Editor)));
 
         // What the status page and the live progress read.
         var status = new StatusRepository(Restricted);

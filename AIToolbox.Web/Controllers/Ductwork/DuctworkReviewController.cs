@@ -72,7 +72,7 @@ public sealed class DuctworkReviewController(JobRepository jobs, EditLockService
             CustomerPartCode = request.CustomerPartCode, Quantity = request.Quantity, Unit = DuctworkParse.OptionalEnum<QuantityUnit>(request.Unit, "unit"),
             BuildingTypeId = request.BuildingTypeId, ClearBuildingType = request.ClearBuildingType, SheetViewId = await ViewIdAsync(jobId, request.ViewId, ct), ClearSheetView = request.ClearSheetView,
             Path = request.Path, PacksOverride = request.PacksOverride, ClearPacksOverride = request.ClearPacksOverride, PackFlagAck = request.PackFlagAck, ClearPackFlagAck = request.ClearPackFlagAck,
-            JobProductId = request.JobProductId, ClearJobProduct = request.ClearJobProduct
+            JobProductId = request.JobProductId, ClearJobProduct = request.ClearJobProduct, RunLayerId = request.RunLayerId, ClearRunLayer = request.ClearRunLayer
         };
         return Json(await review.EditAsync(item.EntityId, edit, request.ExpectedRevision, request.Reason, token, audit, ct));
     }
@@ -92,7 +92,7 @@ public sealed class DuctworkReviewController(JobRepository jobs, EditLockService
             BuildingTypeId = request.BuildingTypeId, SheetViewId = await ViewIdAsync(jobId, request.ViewId, ct),
             Disposition = DuctworkParse.OptionalEnum<Disposition>(request.Disposition, "disposition") ?? Disposition.Included, DispositionReason = request.DispositionReason,
             Box = request.Box is { Length: 4 } b ? new BoundingBox(b[0], b[1], b[2], b[3]) : null, Evidence = request.Evidence,
-            Path = request.Path, JobProductId = request.JobProductId
+            Path = request.Path, JobProductId = request.JobProductId, RunLayerId = request.RunLayerId
         };
         return Json(await review.AddAsync(jobId, item, token, audit, ct), 201);
     }

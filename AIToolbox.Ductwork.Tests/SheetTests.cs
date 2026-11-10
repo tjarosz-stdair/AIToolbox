@@ -245,6 +245,88 @@ public sealed class SheetTests(SqlFixture db) : IClassFixture<SqlFixture>, IDisp
         Assert.Contains("traced run", blocked.Message);
     }
 
+    // ---- run layers
+
+    private RunLayerRepository Layers => new(Open);
+
+    [Fact]
+    public async Task A_new_run_goes_on_the_layer_named_after_its_type_and_size_which_is_made_once_and_given_its_own_colour()
+    {
+        var (s, view) = await JobWithScaledViewAsync(48);
+        var seven = await Review.AddAsync(s.Job.JobId, Run(view.SheetViewId, [0, 0], [100, 0]), s.Token, Ctx(Editor));
+        var sevenAgain = await Review.AddAsync(s.Job.JobId, Run(view.SheetViewId, [0, 10], [100, 10]), s.Token, Ctx(Editor));
+        var four = await Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Flex duct", Size = "4in", SheetViewId = view.SheetViewId, Path = [[0, 20], [100, 20]] }, s.Token, Ctx(Editor));
+
+        var layers = await Layers.ListByJobAsync(s.Job.JobId);
+        Assert.Equal(["Flex duct 4in", "Flex duct 7in"], layers.Select(l => l.Name));       // one layer per type and size, not one per run
+        Assert.Equal(seven.RunLayerId, sevenAgain.RunLayerId);
+        Assert.NotEqual(seven.RunLayerId, four.RunLayerId);
+        Assert.Equal(2, layers.Select(l => l.Color).Distinct().Count());                    // each starts with its own colour
+        Assert.Equal([1, 2], layers.OrderBy(l => l.Name, StringComparer.Ordinal).Select(l => l.ItemCount).Order());
+        Assert.Contains("runlayer.created", (await new JobRepository(db.ConnectionString).ListAuditAsync(s.Job.JobId, new AuditFilter { Category = "review" })).Select(e => e.Action));
+    }
+
+    [Fact]
+    public async Task A_run_can_be_put_on_another_layer_when_it_is_made_or_later_and_the_move_is_a_revision_that_can_be_undone()
+    {
+        var (s, view) = await JobWithScaledViewAsync(48);
+        var main = await Layers.CreateAsync(s.Job.JobId, "Bedroom supply", "#B45309", s.Token, Ctx(Editor));
+        Assert.Equal("#b45309", main.Color);
+
+        var chosen = await Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Flex duct", Size = "7in", SheetViewId = view.SheetViewId, Path = [[0, 0], [100, 0]], RunLayerId = main.RunLayerId }, s.Token, Ctx(Editor));
+        Assert.Equal(main.RunLayerId, chosen.RunLayerId);
+        Assert.DoesNotContain(await Layers.ListByJobAsync(s.Job.JobId), l => l.Name == "Flex duct 7in");   // a chosen layer means no automatic one is made
+
+        var auto = await Review.AddAsync(s.Job.JobId, Run(view.SheetViewId, [0, 10], [100, 10]), s.Token, Ctx(Editor));
+        var autoLayer = auto.RunLayerId!.Value;
+        var moved = await Review.EditAsync(auto.EntityId, new EntityEdit { RunLayerId = main.RunLayerId }, auto.Revision, null, s.Token, Ctx(Editor));
+        Assert.Equal((main.RunLayerId, auto.Revision + 1), (moved.RunLayerId, moved.Revision));
+        Assert.Equal(autoLayer, (await Review.UndoAsync(auto.EntityId, s.Token, Ctx(Editor))).RunLayerId);
+
+        var off = await Review.EditAsync(auto.EntityId, new EntityEdit { ClearRunLayer = true }, (await Review.GetAsync(auto.EntityId))!.Revision, null, s.Token, Ctx(Editor));
+        Assert.Null(off.RunLayerId);
+    }
+
+    [Fact]
+    public async Task Only_a_run_can_be_on_a_layer_and_only_one_of_the_same_job()
+    {
+        var (s, view) = await JobWithScaledViewAsync(48);
+        var (other, _) = await JobWithScaledViewAsync(48);
+        var foreign = await Layers.CreateAsync(other.Job.JobId, "Not ours", null, other.Token, Ctx(Editor));
+        var box = await Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Boot", Size = "4x10x7", Box = new BoundingBox(0, 0, 10, 10) }, s.Token, Ctx(Editor));
+        var mine = await Layers.CreateAsync(s.Job.JobId, "Mine", null, s.Token, Ctx(Editor));
+
+        var notRun = await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.EditAsync(box.EntityId, new EntityEdit { RunLayerId = mine.RunLayerId }, box.Revision, null, s.Token, Ctx(Editor)));
+        Assert.Contains("traced run", notRun.Message);
+        var run = await Review.AddAsync(s.Job.JobId, Run(view.SheetViewId, [0, 0], [100, 0]), s.Token, Ctx(Editor));
+        var wrongJob = await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.EditAsync(run.EntityId, new EntityEdit { RunLayerId = foreign.RunLayerId }, run.Revision, null, s.Token, Ctx(Editor)));
+        Assert.Contains("not on this job", wrongJob.Message);
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Flex duct", SheetViewId = view.SheetViewId, Path = [[0, 0], [5, 0]], RunLayerId = foreign.RunLayerId }, s.Token, Ctx(Editor)));
+    }
+
+    [Fact]
+    public async Task A_layer_can_be_renamed_and_recoloured_but_names_and_colours_are_checked_and_one_with_runs_is_not_removed()
+    {
+        var (s, view) = await JobWithScaledViewAsync(48);
+        var run = await Review.AddAsync(s.Job.JobId, Run(view.SheetViewId, [0, 0], [100, 0]), s.Token, Ctx(Editor));
+        var layer = (await Layers.ListByJobAsync(s.Job.JobId)).Single();
+
+        var edited = await Layers.UpdateAsync(layer.RunLayerId, new RunLayerEdit { Name = "  Supply  runs ", Color = "#DC2626" }, layer.Revision, s.Token, Ctx(Editor));
+        Assert.Equal(("Supply runs", "#dc2626", layer.Revision + 1), (edited.Name, edited.Color, edited.Revision));
+        await Assert.ThrowsAsync<EntityConflictException>(() => Layers.UpdateAsync(layer.RunLayerId, new RunLayerEdit { Color = "#000000" }, layer.Revision, s.Token, Ctx(Editor)));     // stale revision
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Layers.UpdateAsync(layer.RunLayerId, new RunLayerEdit { Color = "red" }, edited.Revision, s.Token, Ctx(Editor)));
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Layers.CreateAsync(s.Job.JobId, "  SUPPLY RUNS", null, s.Token, Ctx(Editor)));   // duplicate name
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Layers.CreateAsync(s.Job.JobId, "   ", null, s.Token, Ctx(Editor)));
+
+        var blocked = await Assert.ThrowsAsync<JobRuleViolationException>(() => Layers.DeleteAsync(layer.RunLayerId, s.Token, Ctx(Editor)));
+        Assert.Contains("Move them to another layer first", blocked.Message);
+        await Review.EditAsync(run.EntityId, new EntityEdit { ClearRunLayer = true }, run.Revision, null, s.Token, Ctx(Editor));
+        Assert.True(await Layers.DeleteAsync(layer.RunLayerId, s.Token, Ctx(Editor)));
+        Assert.Empty(await Layers.ListByJobAsync(s.Job.JobId));
+
+        await Assert.ThrowsAsync<SqlException>(() => db.ExecAsync("INSERT INTO ductwork.RunLayer (JobId, Name, NameNormalized, Color, CreatedBy) VALUES (@j, N'x', N'x', 'blue', 'x');", ("@j", s.Job.JobId)));
+    }
+
     [Fact]
     public async Task A_run_cannot_be_measured_without_a_scale_a_view_or_a_real_line()
     {

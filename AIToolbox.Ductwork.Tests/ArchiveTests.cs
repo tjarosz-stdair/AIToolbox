@@ -105,6 +105,9 @@ public sealed class ArchiveTests(SqlFixture db) : IClassFixture<SqlFixture>, IDi
         var product = await db.ScalarAsync<long>(
             "INSERT INTO ductwork.JobProduct (JobId, ItemCode, Name, NameNormalized, PackQuantity, PackUnit, CreatedBy) OUTPUT inserted.ProductId VALUES (@j, N'FD7-25', N'7in flex, 25 ft bag', N'7in flex, 25 ft bag', 25, 'LF', 'tests');", j);
         await db.ExecAsync("UPDATE ductwork.Entity SET JobProductId = @p WHERE EntityId = @e;", ("@p", product), ("@e", firstEntity));
+        // A run layer, and an item on it, must round-trip as well.
+        await db.ExecAsync("INSERT INTO ductwork.RunLayer (JobId, Name, NameNormalized, Color, CreatedBy) VALUES (@j, N'Flex duct 7in', N'flex duct 7in', '#2563eb', 'tests');", j);
+        await db.ExecAsync("UPDATE ductwork.Entity SET RunLayerId = (SELECT RunLayerId FROM ductwork.RunLayer WHERE JobId = @j) WHERE EntityId = @e;", j, ("@e", firstEntity));
         // The job's count settings (a default allowance and one line's own) are the job's data too.
         await db.ExecAsync("INSERT INTO ductwork.JobCountSetting (JobId, DefaultWastePercent, LeftoverFlagPercent, UpdatedBy) VALUES (@j, 7.5, 20, 'tests');", j);
         await db.ExecAsync("INSERT INTO ductwork.TotalLineSetting (JobId, LineKey, WastePercent, UpdatedBy) VALUES (@j, N'|||flex duct|7in||||lf|1', 12, 'tests');", j);

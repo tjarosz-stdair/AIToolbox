@@ -53,6 +53,15 @@ const shell = (page, extra = "", q = new URLSearchParams()) => `<!doctype html><
 
 // A traced run is measured like the real server does: points / 72 x scale ratio / 12, in feet to two decimals, with the box around the line.
 let runState = null;
+const PALETTE = ["#2563eb", "#ea580c", "#0d9488", "#a16207", "#4f46e5", "#be123c", "#0369a1", "#4d7c0f"];
+// The layer a new run goes on when none is chosen: named after its type and size, made on first use (as the server does).
+function layerFor(type, size) {
+  const name = [type, size].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  let l = runState.runLayers.find((x) => x.name.toLowerCase() === name.toLowerCase());
+  if (!l) { l = { runLayerId: ++runState.runLayerSeq, name, color: PALETTE[runState.runLayers.length % PALETTE.length], revision: 1 }; runState.runLayers.push(l); }
+  return l.runLayerId;
+}
+
 function runFields(path, viewId) {
   const view = runState.sheets.flatMap((x) => x.views).find((v) => v.viewId === viewId);
   let pts = 0;
@@ -102,12 +111,12 @@ export function createState() {
     entityId: n, publicId: `e${n}`, jobId: 1, buildingTypeId: 1, producerId: 1, processingTaskId: 1, detectionId: `d${n}`, type: "Boot", category: null, tag: null, size: "4x10x7", manufacturer: null, model: null,
     customerPartCode: null, quantity: 1, unit: "EA", method: "Text", family: "LabelFlagCount", confidence: 0.9, surfacedAs: "Batch", reviewLevelAtCreation: "Sensitive", reviewStatus: "Proposed",
     disposition: "Included", resolutionSource: "Detector", isStale: false, sheetViewRef: "M1.1", box: { x0: 100 + n * 40, y0: 120, x1: 130 + n * 40, y1: 140 }, evidence: "label", revision: 1, sheetViewId: null,
-    dispositionReason: null, resolvedByRuleId: null, viewId: null, sheetId: null, ...over
+    dispositionReason: null, resolvedByRuleId: null, viewId: null, sheetId: null, runLayerId: null, ...over
   });
   return {
     products: [],
     settings: { defaultWastePercent: 0, leftoverFlagPercent: 15, lines: {} },
-    violations: [], calls: [], lockHeld: false, fencing: 0, regionSeq: 0,
+    violations: [], calls: [], lockHeld: false, fencing: 0, regionSeq: 0, runLayers: [], runLayerSeq: 0,
     job: { jobId: 1, publicId: "j1", name: "Whiteland Apartments", customerName: "Acme", projectName: "Phase 2", siteAddress: "1 Main St", ownerEmail: "owner@example.com", state: "Draft", completionVersion: 0, stateVersion: 3,
       reviewLevel: "Sensitive", baselineManualHours: null, createdUtc: iso, createdBy: "owner@example.com", updatedUtc: iso },
     members: [{ jobId: 1, userEmail: "owner@example.com", role: "Owner", addedUtc: iso, addedBy: "owner@example.com" }, { jobId: 1, userEmail: "ed@example.com", role: "Editor", addedUtc: iso, addedBy: "owner@example.com" }],
@@ -159,7 +168,7 @@ export function startServer(state = createState()) {
         state.uploads.set("stuck2", { id: "stuck2", total: 8000, received: 4096, chunk: 4096, name: "half-sent.pdf", bytes: [], stalled: true, idle: 3000, by: "ed@example.com" });
         return json(res, 200, { seeded: 2 });
       }
-      if (p === "/__state") return json(res, 200, { violations: state.violations, calls: state.calls, entities: state.entities, tasks: state.tasks, lockHeld: state.lockHeld, job: state.job, uploads: [...state.uploads.values()].map((u) => ({ id: u.id, received: u.received, total: u.total })), files: state.files, sheets: state.sheets, types: state.types, findings: state.findings, rules: state.rules, tags: state.tags, approvals: state.approvals, steps: state.steps, products: state.products, settings: state.settings });
+      if (p === "/__state") return json(res, 200, { violations: state.violations, calls: state.calls, entities: state.entities, runLayers: state.runLayers, tasks: state.tasks, lockHeld: state.lockHeld, job: state.job, uploads: [...state.uploads.values()].map((u) => ({ id: u.id, received: u.received, total: u.total })), files: state.files, sheets: state.sheets, types: state.types, findings: state.findings, rules: state.rules, tags: state.tags, approvals: state.approvals, steps: state.steps, products: state.products, settings: state.settings });
       if (p === "/Ductwork") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("jobs")); }
       if (/^\/Ductwork\/Jobs\/\d+$/.test(p)) { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("job", "", url.searchParams)); }
       if (p === "/Ductwork/Archives") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(shell("archives")); }
@@ -244,6 +253,7 @@ export function startServer(state = createState()) {
       if (route === "/vision/policy") return json(res, 200, { enabled: true, noticeText: "Drawing content leaves this server.", noticeVersion: 2, approverRule: "EditPermission", requireReason: true, maxPagesPerApproval: 10, maxImagesPerPage: 6, approvalLifetimeMinutes: 60, providers: [{ providerId: 7, name: "Foundry Vision", model: "vision-1", governanceRoute: "Microsoft Foundry" }] });
       if (route === "/task-types") return json(res, 200, [{ taskType: "detect-residential-labels", sendsDrawingContent: false, maxAttempts: 3 }, { taskType: "classify-crops", sendsDrawingContent: true, maxAttempts: 2 }]);
       if ((r = m(/^\/jobs\/1\/entities\/([^/]+)\/history$/))) return json(res, 200, [{ entityRevisionId: 1, entityId: 3, revisionNo: 2, action: "Reviewed", changedBy: "owner@example.com", changedUtc: "2026-10-16T12:00:00Z", reason: null, beforeJson: "{}", afterJson: "{}", undoOfRevisionNo: null }]);
+      if (route === "/jobs/1/run-layers") return json(res, 200, state.runLayers.map((l) => ({ ...l, itemCount: state.entities.filter((e) => e.runLayerId === l.runLayerId).length })));
       if (route === "/jobs/1/reports") return json(res, 200, [{ reportId: "11111111-1111-1111-1111-111111111111", completionVersion: 1, format: "xlsx", fileName: "count-sheet-1-v1-20261016.xlsx", bytes: 8192, isFinal: true, generatedBy: "owner@example.com", generatedUtc: "2026-10-16T12:00:00Z", sha256: "ab" }]);
       if (route === "/jobs/1/count-sheet") {
         const sheet = {
@@ -318,13 +328,13 @@ export function startServer(state = createState()) {
     }
     if (method === "POST" && (r = m(/^\/jobs\/1\/entities\/([^/]+)\/undo$/))) { const e = entity(r[1]); return json(res, 200, bump(e, { reviewStatus: "Proposed" })); }
     if (method === "POST" && route === "/jobs/1/undo") { const e = state.entities.find((x) => x.revision > 1) || state.entities[0]; return json(res, 200, bump(e, { reviewStatus: "Proposed" })); }
-    if (method === "PATCH" && (r = m(/^\/jobs\/1\/entities\/([^/]+)$/))) { const e = entity(r[1]); const b = bodyJson(); const run = b.path ? runFields(b.path, b.viewId || e.viewId) : {}; return json(res, 200, bump(e, { size: b.size ?? e.size, quantity: b.quantity ?? e.quantity, ...(b.jobProductId != null ? { jobProductId: b.jobProductId } : {}), ...(b.clearJobProduct ? { jobProductId: null } : {}),
+    if (method === "PATCH" && (r = m(/^\/jobs\/1\/entities\/([^/]+)$/))) { const e = entity(r[1]); const b = bodyJson(); const run = b.path ? runFields(b.path, b.viewId || e.viewId) : {}; return json(res, 200, bump(e, { size: b.size ?? e.size, quantity: b.quantity ?? e.quantity, ...(b.jobProductId != null ? { jobProductId: b.jobProductId } : {}), ...(b.runLayerId != null ? { runLayerId: b.runLayerId } : {}), ...(b.clearRunLayer ? { runLayerId: null } : {}), ...(b.clearJobProduct ? { jobProductId: null } : {}),
       ...(b.packsOverride != null ? { packsOverride: b.packsOverride } : {}), ...(b.clearPacksOverride ? { packsOverride: null } : {}), ...(b.packFlagAck != null ? { packFlagAck: b.packFlagAck } : {}), ...(b.clearPackFlagAck ? { packFlagAck: null } : {}), ...(b.path ? { path: b.path, quantity: run.quantity, box: { x0: run.box[0], y0: run.box[1], x1: run.box[2], y1: run.box[3] } } : {}) })); }
     if (method === "POST" && route === "/jobs/1/entities") {
       const b = bodyJson();
       if (b.path) Object.assign(b, runFields(b.path, b.viewId));
       const e = { entityId: state.nextEntity, publicId: `e${state.nextEntity++}`, jobId: 1, buildingTypeId: b.buildingTypeId, type: b.type, size: b.size, tag: b.tag, quantity: b.quantity, unit: b.unit, method: "Manual", family: null, confidence: 1,
-        reviewStatus: "Manual", disposition: "Included", resolutionSource: "UserAdded", isStale: false, sheetViewRef: null, box: { x0: b.box[0], y0: b.box[1], x1: b.box[2], y1: b.box[3] }, path: b.path || null, jobProductId: b.jobProductId ?? null, evidence: b.evidence, revision: 1, viewId: b.viewId, sheetId: (state.sheets.find((x) => x.views.some((v) => v.viewId === b.viewId)) || { sheetId: "s1" }).sheetId };
+        reviewStatus: "Manual", disposition: "Included", resolutionSource: "UserAdded", isStale: false, sheetViewRef: null, box: { x0: b.box[0], y0: b.box[1], x1: b.box[2], y1: b.box[3] }, path: b.path || null, jobProductId: b.jobProductId ?? null, runLayerId: b.path ? (b.runLayerId ?? layerFor(b.type, b.size)) : null, evidence: b.evidence, revision: 1, viewId: b.viewId, sheetId: (state.sheets.find((x) => x.views.some((v) => v.viewId === b.viewId)) || { sheetId: "s1" }).sheetId };
       state.entities.push(e);
       return json(res, 201, e);
     }
@@ -365,6 +375,9 @@ export function startServer(state = createState()) {
       const b = bodyJson(); for (const s of state.sheets) for (const v of s.views) if (v.viewId === r[1]) Object.assign(v, { scaleRatio: b.ratio, scaleMethod: b.method, scaleSetBy: "owner@example.com" });
       return json(res, 200, { viewId: r[1], scaleRatio: b.ratio });
     }
+    if (method === "POST" && route === "/jobs/1/run-layers") { const b = bodyJson(); const l = { runLayerId: ++state.runLayerSeq, name: b.name, color: b.color || PALETTE[state.runLayers.length % PALETTE.length], revision: 1 }; state.runLayers.push(l); return json(res, 201, { ...l, itemCount: 0 }); }
+    if (method === "PATCH" && (r = m(/^\/jobs\/1\/run-layers\/(\d+)$/))) { const l = state.runLayers.find((x) => x.runLayerId === Number(r[1])); if (!l) return err(res, 404, "not-found", "No such layer."); const b = bodyJson(); if (b.name) l.name = b.name; if (b.color) l.color = b.color; l.revision++; return json(res, 200, l); }
+    if (method === "DELETE" && (r = m(/^\/jobs\/1\/run-layers\/(\d+)$/))) { const id = Number(r[1]); if (state.entities.some((e) => e.runLayerId === id)) return err(res, 422, "rule", "Move its runs first."); state.runLayers = state.runLayers.filter((x) => x.runLayerId !== id); return json(res, 200, { removed: true }); }
     if (method === "POST" && (r = m(/^\/jobs\/1\/sheets\/([^/]+)\/regions$/))) { const b = bodyJson(); const s = state.sheets.find((x) => x.sheetId === r[1]); const reg = { regionId: `rg${++state.regionSeq}`, kind: b.kind, reason: b.reason, label: b.label ?? null, polygon: b.polygon }; s.regions.push(reg); return json(res, 201, reg); }
     if (method === "DELETE" && (r = m(/^\/jobs\/1\/regions\/([^/]+)$/))) { let removed = false; for (const s of state.sheets) { const n = s.regions.length; s.regions = s.regions.filter((x) => x.regionId !== r[1]); removed ||= s.regions.length !== n; } return removed ? json(res, 200, { removed: true }) : err(res, 404, "not-found", "That region does not exist."); }
     if (method === "PATCH" && (r = m(/^\/jobs\/1\/sheets\/([^/]+)$/))) { const b = bodyJson(); const s = state.sheets.find((x) => x.sheetId === r[1]); for (const k of ["sheetNumber", "title", "kind", "inScope", "discipline"]) if (b[k] !== undefined && b[k] !== null) s[k] = b[k]; s.outOfScopeReason = s.inScope ? null : s.duplicateOf ? "Identical to another page already on this job" : s.discipline && !/^(mech|hvac$)/i.test(s.discipline) ? `Not mechanical (${s.discipline})` : "Left out by a person"; return json(res, 200, s); }

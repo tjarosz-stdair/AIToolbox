@@ -257,7 +257,7 @@ export class SheetViewer {
   /** A traced duct run: drawn as the line itself, not as a box. */
   _drawRun(ctx, item, selected) {
     const pts = item.path.map((p) => geo.toScreen(this.view, p[0], p[1]));
-    const color = COLORS[item.status] || COLORS.proposed;
+    const color = item.color || COLORS[item.status] || COLORS.proposed;   // a run on a layer is drawn in the layer's colour
     ctx.save();
     ctx.lineJoin = "round";
     ctx.lineCap = "round";

@@ -52,7 +52,7 @@ public sealed record WorkerFailRequest(string? WorkerName, string? Error, bool R
 public sealed record EditEntityRequest(int ExpectedRevision, string? Reason, string? Type, string? Category, string? Tag, string? Size, string? Manufacturer, string? Model,
     string? CustomerPartCode, decimal? Quantity, string? Unit, long? BuildingTypeId, bool ClearBuildingType, Guid? ViewId, bool ClearSheetView,
     double[][]? Path = null, int? PacksOverride = null, bool ClearPacksOverride = false, string? PackFlagAck = null, bool ClearPackFlagAck = false,
-    long? JobProductId = null, bool ClearJobProduct = false);
+    long? JobProductId = null, bool ClearJobProduct = false, long? RunLayerId = null, bool ClearRunLayer = false);
 
 public sealed record SetReviewRequest(string? Status, int ExpectedRevision, string? Reason);
 
@@ -61,7 +61,13 @@ public sealed record SetDispositionRequest(string? Disposition, int ExpectedRevi
 public sealed record ReviewManyRequest(Guid[]? EntityIds, string? Status, string? Reason);
 
 public sealed record AddEntityRequest(string? Type, string? Category, string? Tag, string? Size, string? Manufacturer, string? Model, string? CustomerPartCode, decimal? Quantity,
-    string? Unit, long? BuildingTypeId, Guid? ViewId, string? Disposition, string? DispositionReason, double[]? Box, string? Evidence, double[][]? Path = null, long? JobProductId = null);
+    string? Unit, long? BuildingTypeId, Guid? ViewId, string? Disposition, string? DispositionReason, double[]? Box, string? Evidence, double[][]? Path = null, long? JobProductId = null, long? RunLayerId = null);
+
+// ---- run layers
+
+public sealed record CreateRunLayerRequest(string? Name, string? Color);
+
+public sealed record UpdateRunLayerRequest(int ExpectedRevision, string? Name, string? Color);
 
 // ---- products
 

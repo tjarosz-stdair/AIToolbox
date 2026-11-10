@@ -92,6 +92,7 @@ export class JobContext {
   }
   buildingTypes(force) { return this.cached("types", () => this.api.get(`/jobs/${this.jobId}/building-types`), force); }
   products(force) { return this.cached("products", () => this.api.get(`/jobs/${this.jobId}/products`), force); }
+  runLayers(force) { return this.cached("runLayers", () => this.api.get(`/jobs/${this.jobId}/run-layers`), force); }
   files(force) { return this.cached("files", () => this.api.get(`/jobs/${this.jobId}/files`), force); }
 
   invalidate(...names) {

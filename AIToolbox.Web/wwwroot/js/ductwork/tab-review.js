@@ -13,18 +13,19 @@ import { editSheetDialog } from "./sheet-edit.js";
 import { applyHidden, describeLayers, loadHidden, saveHidden, setLayer } from "./layers.js";
 import { productSelect, chosenProductId } from "./products-ui.js";
 import { packLabel } from "./products-model.js";
+import * as rl from "./run-layers.js";
 
 const UNITS = ["EA", "LF", "SF"];
 
 export async function render(container, ctx) {
-  const [sheetsAll, entities, types, products] = await Promise.all([ctx.sheets(true), ctx.entities(true), ctx.buildingTypes(true), ctx.products(true)]);
+  const [sheetsAll, entities, types, products, runLayers] = await Promise.all([ctx.sheets(true), ctx.entities(true), ctx.buildingTypes(true), ctx.products(true), ctx.runLayers(true)]);
   // A sheet that was left out of the takeoff is not offered here, unless a person asked to see it or opened it by name (from the Drawings tab).
   const route = (location.hash.match(/^#\/review\/([^/]+)(?:\/calibrate\/([^/]+))?/) || []);
   const showOutOfScope = sheetsAll.some((s) => s.sheetId === route[1] && !s.inScope);
   const sheets = reviewSheets(sheetsAll, showOutOfScope);
 
   const st = {
-    ctx, sheets, allSheets: sheetsAll, entities, types, products, showOutOfScope,
+    ctx, sheets, allSheets: sheetsAll, entities, types, products, showOutOfScope, runLayers: runLayers || [], hiddenRunLayers: rl.loadHiddenRunLayers(ctx.jobId),
     sheetId: null, selectedId: null, selection: new Set(), expanded: new Set(),
     filter: { statuses: new Set(), dispositions: new Set(), minConfidence: null, text: "", showRejected: false, thisSheetOnly: true },
     advance: true, tool: "select", calibrateViewId: null, viewer: null
@@ -175,8 +176,8 @@ export async function render(container, ctx) {
   const viewerItems = () => {
     const sheet = currentSheet();
     if (!sheet) return [];
-    return model.entitiesForSheet(filtered(), sheet).filter((e) => e.box).map((e) => ({
-      id: e.publicId, box: e.box, path: e.path || null, status: model.statusKey(e), dashed: e.disposition === "TBD" || e.disposition === "Excluded" || e.disposition === "FactoryFurnished",
+    return model.entitiesForSheet(filtered(), sheet).filter((e) => e.box && rl.isShown(e, st.hiddenRunLayers)).map((e) => ({
+      id: e.publicId, box: e.box, path: e.path || null, color: rl.colorOf(st.runLayers, e), status: model.statusKey(e), dashed: e.disposition === "TBD" || e.disposition === "Excluded" || e.disposition === "FactoryFurnished",
       label: e.path ? `${e.type}${e.size ? " " + e.size : ""} ${fmtQty(e.quantity)} ft` : `${e.type}${e.size ? " " + e.size : ""}`,
       tip: `${model.itemLabel(e)} · ${e.reviewStatus}${e.disposition !== "Included" ? " · " + titleCase(e.disposition) : ""} · ${pct(e.confidence)}`
     }));
@@ -301,23 +302,26 @@ export async function render(container, ctx) {
       partCode: h("input", { class: "form-control", value: entity.customerPartCode || "", maxlength: 100 }),
       building: select([["", "Not assigned"], ...st.types.map((t) => [t.buildingTypeId, t.name])], entity.buildingTypeId ?? ""),
       product: productSelect(ctx, st.products, entity.unit, entity.jobProductId ?? null),
+      layer: entity.path ? select(rl.layerOptions(st.runLayers, null), entity.runLayerId ?? "") : null,
       reason: h("input", { class: "form-control", maxlength: 400, placeholder: "Optional note on why" })
     };
     const result = await dialog({
       title: "Correct this item", wide: true,
       body: h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Quantity", f.quantity), field("Unit", f.unit), field("Building type", f.building),
-        field("Category", f.category), field("Manufacturer", f.manufacturer), field("Model", f.model), field("Part code", f.partCode), field("Product", f.product, "What it is bought as. Packs are worked out from it on the Count sheet."), field("Note", f.reason)),
+        field("Category", f.category), field("Manufacturer", f.manufacturer), field("Model", f.model), field("Part code", f.partCode), field("Product", f.product, "What it is bought as. Packs are worked out from it on the Count sheet."), entity.path ? field("Layer", f.layer, "The colour group this run is drawn in. It only changes how it looks, never the count.") : null, field("Note", f.reason)),
       actions: [{ label: "Cancel" }, { label: "Save", kind: "primary", validate: () => (!f.type.value.trim() ? "An item needs a type." : Number(f.quantity.value) < 0 ? "A quantity cannot be negative." : null) }]
     });
     if (result !== "Save") return;
     const bt = f.building.value === "" ? null : Number(f.building.value);
+    const wantedLayer = entity.path ? (f.layer.value === "" ? null : Number(f.layer.value)) : undefined;
+    const layerChange = entity.path && wantedLayer !== (entity.runLayerId ?? null) ? (wantedLayer === null ? { clearRunLayer: true } : { runLayerId: wantedLayer }) : {};
     const body = {
       expectedRevision: entity.revision, reason: f.reason.value.trim() || null, type: f.type.value, size: f.size.value, tag: f.tag.value, category: f.category.value, manufacturer: f.manufacturer.value,
       model: f.model.value, customerPartCode: f.partCode.value, quantity: Number(f.quantity.value), unit: f.unit.value, buildingTypeId: bt, clearBuildingType: bt === null && entity.buildingTypeId != null,
-      viewId: null, clearSheetView: false, jobProductId: chosenProductId(f.product), clearJobProduct: chosenProductId(f.product) === null && entity.jobProductId != null
+      viewId: null, clearSheetView: false, jobProductId: chosenProductId(f.product), clearJobProduct: chosenProductId(f.product) === null && entity.jobProductId != null, ...layerChange
     };
     const updated = await ctx.edit(() => ctx.api.patch(`/jobs/${ctx.jobId}/entities/${entity.publicId}`, body));
-    if (updated) applyUpdated(updated);
+    if (updated) { applyUpdated(updated); if (Object.keys(layerChange).length) await reloadRunLayers(); }
   };
 
   // ---- tools
@@ -402,6 +406,7 @@ export async function render(container, ctx) {
       tag: h("input", { class: "form-control", maxlength: 100 }),
       building: select([["", "Not assigned"], ...st.types.map((t) => [t.buildingTypeId, t.name])], view.buildingTypeId ?? ""),
       product: productSelect(ctx, st.products, "LF", null),
+      layer: select(rl.layerOptions(st.runLayers, "Automatic (named from the type and size)"), ""),
       note: h("input", { class: "form-control", maxlength: 1000, placeholder: "What you traced" })
     };
     const result = await dialog({
@@ -409,15 +414,16 @@ export async function render(container, ctx) {
       body: h("div", {},
         h("datalist", { id: "dw-run-types" }, RUN_TYPES.map((t) => h("option", { value: t }))),
         h("p", { class: "mb-2" }, h("strong", {}, `${feet.toFixed(2)} ft`), ` along the line you traced, at ${geo.scaleLabel(view.scaleRatio)} (view "${view.title}"). The saved length is measured again on the server.`),
-        h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Building type", f.building), field("Product", f.product, "Optional. Packs are worked out from it."), field("Note", f.note))),
+        h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Building type", f.building), field("Product", f.product, "Optional. Packs are worked out from it."), field("Layer", f.layer, "The colour group this run is drawn in. Automatic uses (or makes) the layer named after its type and size."), field("Note", f.note))),
       actions: [{ label: "Cancel" }, { label: "Add run", kind: "primary", validate: () => (f.type.value.trim() ? null : "A run needs a type.") }]
     });
     if (result !== "Add run") { st.viewer.resumeTrace(points); return; }   // cancelled: the line stays so it can be saved, edited or dropped
     const created = await ctx.edit(() => ctx.api.post(`/jobs/${ctx.jobId}/entities`, {
       type: f.type.value.trim(), size: f.size.value.trim() || null, tag: f.tag.value.trim() || null, unit: "LF", quantity: 1,
-      buildingTypeId: f.building.value === "" ? null : Number(f.building.value), viewId: view.viewId, path: points, evidence: f.note.value.trim() || null, jobProductId: chosenProductId(f.product)
+      buildingTypeId: f.building.value === "" ? null : Number(f.building.value), viewId: view.viewId, path: points, evidence: f.note.value.trim() || null, jobProductId: chosenProductId(f.product), runLayerId: f.layer.value === "" ? null : Number(f.layer.value)
     }), { ok: "Run added." });
     if (!created) { st.viewer.resumeTrace(points); return; }
+    await reloadRunLayers();   // the run may have made its layer
     setEntities([...st.entities, created]);
     paintAll();   // draws the new item on the sheet straight away
     setTool("select");
@@ -545,7 +551,7 @@ export async function render(container, ctx) {
         class: `btn btn-sm ${st.showOutOfScope ? "btn-outline-primary" : "btn-outline-secondary"}`, type: "button", "aria-pressed": st.showOutOfScope, dataset: { showLeftOut: "" },
         title: "Pages left out of the takeoff are normally hidden here. Show them to look at one or to include it again.", onclick: toggleLeftOut
       }, `Left-out pages (${leftOut})`) : null,
-      st.layers?.list?.length ? layersControl() : null,
+      st.layers?.list?.length || st.runLayers.length ? layersControl() : null,
       sheet?.regions?.length ? areasControl(sheet) : null,
       sheet ? h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", title: "Change this sheet's number, title, kind or whether it is counted", dataset: { editSheet: "" }, onclick: () => editSheet(sheet) }, "Edit sheet…") : null,
       h("span", { class: "dw-sep" }),
@@ -572,15 +578,17 @@ export async function render(container, ctx) {
   }
 
   function layersControl() {
-    const list = st.layers.list;
-    const hidden = list.filter((l) => !l.visible).length;
+    const list = st.layers?.list || [];
+    const hidden = list.filter((l) => !l.visible).length + rl.hiddenCount(st.runLayers, st.hiddenRunLayers);
+    const total = list.length + st.runLayers.length;
     // The top bar is redrawn after every change, so the popover remembers whether it was open; otherwise it would close on each click.
     return h("details", { class: "dw-layers", dataset: { layers: "" }, open: Boolean(st.layersOpen), ontoggle: (ev) => { st.layersOpen = ev.target.open; } },
-      h("summary", { class: "btn btn-sm btn-outline-secondary", title: "This drawing has layers. Hide the ones you do not want to see." }, hidden ? `Layers (${hidden} hidden)` : `Layers (${list.length})`),
+      h("summary", { class: "btn btn-sm btn-outline-secondary", title: "This drawing has layers. Hide the ones you do not want to see." }, hidden ? `Layers (${hidden} hidden)` : `Layers (${total})`),
       h("div", { class: "dw-layers-pop" },
-        h("div", { class: "small text-muted mb-1" }, "Drawing layers. Hiding a layer only changes what you see here, never the file or the count."),
+        list.length ? h("div", { class: "small text-muted mb-1" }, "Drawing layers. Hiding a layer only changes what you see here, never the file or the count.") : null,
         list.map((l) => h("label", { class: "form-check small d-block" },
-          h("input", { class: "form-check-input", type: "checkbox", checked: l.visible, dataset: { layerName: l.name }, onchange: (ev) => toggleLayer(l, ev.target.checked) }), ` ${l.name}`))));
+          h("input", { class: "form-check-input", type: "checkbox", checked: l.visible, dataset: { layerName: l.name }, onchange: (ev) => toggleLayer(l, ev.target.checked) }), ` ${l.name}`)),
+        st.runLayers.length ? runLayerSection(list.length > 0) : null));
   }
 
   /** The areas marked on this sheet, always reachable from the toolbar, each with a way to remove it. */
@@ -597,6 +605,38 @@ export async function render(container, ctx) {
 
   async function removeArea(region) {
     if (await ctx.edit(() => ctx.api.del(`/jobs/${ctx.jobId}/regions/${region.regionId}`), { ok: "Area removed." })) { ctx.invalidate("sheets"); await refreshSheets(); }
+  }
+
+  /** The job's duct run layers: show or hide, colour and name. Saved with the job, except the show/hide choice, which is this browser's. */
+  function runLayerSection(separate) {
+    const can = ctx.canChange;
+    const patch = async (l, body, ok) => { await ctx.edit(() => ctx.api.patch(`/jobs/${ctx.jobId}/run-layers/${l.runLayerId}`, { expectedRevision: l.revision, ...body }), { ok }); await reloadRunLayers(); };
+    return h("div", { class: separate ? "mt-2 pt-2 border-top" : "", dataset: { runLayers: "" } },
+      h("div", { class: "small text-muted mb-1" }, "Duct run layers. A new run goes on the layer named after its type and size; change a run's layer with Correct. Switching a layer off only hides its runs on the sheet: they stay in the count."),
+      st.runLayers.map((l) => h("div", { class: "d-flex align-items-center gap-2 small mb-1", dataset: { runLayer: l.runLayerId } },
+        h("input", { class: "form-check-input mt-0", type: "checkbox", checked: !st.hiddenRunLayers.has(l.runLayerId), dataset: { runLayerShow: l.runLayerId }, "aria-label": `Show ${l.name}`, onchange: (ev) => toggleRunLayer(l, ev.target.checked) }),
+        h("input", { type: "color", class: "dw-colorbox", value: l.color, disabled: !can, dataset: { runLayerColor: l.runLayerId }, "aria-label": `Colour of ${l.name}`, title: "The colour these runs are drawn in", onchange: (ev) => patch(l, { color: ev.target.value }, "Colour changed.") }),
+        h("input", { class: "form-control form-control-sm dw-layername", value: l.name, maxlength: 100, disabled: !can, dataset: { runLayerName: l.runLayerId }, "aria-label": "Layer name", onchange: (ev) => patch(l, { name: ev.target.value }, "Renamed.") }),
+        h("span", { class: "text-muted text-nowrap" }, `${l.itemCount} run${l.itemCount === 1 ? "" : "s"}`),
+        h("button", { class: "btn btn-link btn-sm text-danger p-0", type: "button", disabled: !can || l.itemCount > 0, dataset: { removeRunLayer: l.runLayerId },
+          title: l.itemCount > 0 ? "Move its runs to another layer first (Correct on a run)" : "Remove this empty layer", onclick: async () => { await ctx.edit(() => ctx.api.del(`/jobs/${ctx.jobId}/run-layers/${l.runLayerId}`), { ok: "Layer removed." }); await reloadRunLayers(); } }, "Remove"))));
+  }
+
+  function toggleRunLayer(layer, show) {
+    show ? st.hiddenRunLayers.delete(layer.runLayerId) : st.hiddenRunLayers.add(layer.runLayerId);
+    rl.saveHiddenRunLayers(ctx.jobId, st.hiddenRunLayers);
+    paintViewerItems();
+    paintTop();
+  }
+
+  /** The layers change when a run is made (its layer may be new) or moved, so they are read again; the sheet and the control are redrawn with them. */
+  async function reloadRunLayers() {
+    ctx.invalidate("runLayers");
+    st.runLayers = (await ctx.runLayers(true)) || [];
+    for (const id of [...st.hiddenRunLayers]) if (!st.runLayers.some((l) => l.runLayerId === id)) st.hiddenRunLayers.delete(id);
+    paintTop();
+    paintViewerItems();
+    paintPanel();
   }
 
   function paintToolbarCount() {
@@ -668,7 +708,7 @@ export async function render(container, ctx) {
           put(els.tree, h("div", { class: `dw-node dw-node-i${e.publicId === st.selectedId ? " dw-selected" : ""}`, role: "button", tabindex: 0, dataset: { id: e.publicId },
             onclick: () => selectItem(e.publicId, { focus: true }), onkeydown: (ev) => { if (ev.key === "Enter") selectItem(e.publicId, { focus: true }); } },
           h("input", { type: "checkbox", class: "form-check-input", checked: st.selection.has(e.publicId), "aria-label": "Choose item", onclick: (ev) => ev.stopPropagation(), onchange: (ev) => { ev.target.checked ? st.selection.add(e.publicId) : st.selection.delete(e.publicId); paintToolbarCount(); } }),
-          h("span", { class: `dw-dot dw-dot-${model.statusKey(e)}` }), h("span", { class: "dw-itemtext" }, `${fmtQty(e.quantity)} × ${e.sheetViewRef || "?"}`), h("span", { class: "dw-count" }, pct(e.confidence)),
+          h("span", { class: `dw-dot dw-dot-${model.statusKey(e)}`, style: rl.colorOf(st.runLayers, e) ? { background: rl.colorOf(st.runLayers, e) } : null }), h("span", { class: "dw-itemtext" }, `${fmtQty(e.quantity)} × ${e.sheetViewRef || "?"}`), h("span", { class: "dw-count" }, pct(e.confidence)),
           e.disposition !== "Included" ? badge(titleCase(e.disposition), "light") : null));
         }
 
@@ -701,6 +741,7 @@ export async function render(container, ctx) {
         h("div", { class: "d-flex justify-content-between align-items-start" }, h("h2", { class: "mb-1" }, model.itemLabel(e)), badge(e.reviewStatus, { Verified: "success", Rejected: "secondary", Manual: "primary" }[e.reviewStatus] || "warning")),
         h("div", { class: "text-muted small" }, `${fmtQty(e.quantity)} ${e.unit} · ${typeName || "no building type"} · ${sheet?.sheetNumber || e.sheetViewRef || "no sheet"}`),
         confidence,
+        e.path ? (() => { const l = rl.layerOf(st.runLayers, e); return h("div", { class: "small mt-1", dataset: { layerLine: "" } }, "Layer: ", l ? [h("span", { class: "dw-swatch", style: { background: l.color } }), ` ${l.name}`] : "none"); })() : null,
         e.jobProductId != null ? h("div", { class: "small mt-1", dataset: { productLine: "" } }, "Product: ", (() => { const p = st.products.find((x) => x.productId === e.jobProductId); return p ? `${p.name} (${packLabel(p)})` : "no longer on the list"; })()) : null,
         e.path ? h("div", { class: "small mt-1", dataset: { runLength: "" } }, h("strong", {}, `${fmtQty(e.quantity)} ft`), ` measured along ${e.path.length} points at the scale of its view. `,
           h("button", { class: "btn btn-link btn-sm p-0 align-baseline", type: "button", disabled: !can, onclick: () => retraceRun(e) }, "Trace again")) : null,

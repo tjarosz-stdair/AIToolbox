@@ -900,3 +900,48 @@ test("count sheet estimates: flag wording and colour, typed numbers are checked,
   assert.deepEqual(rows[1].slice(-4), [10, 140.8, "7in 25 ft bag", 6]);
   assert.deepEqual(m.flaggedRunRows({ totals: [t] }), [["Flex duct", "7in", "Type 4", 27.5, 2, 2, "45% of what is bought would be left over", "Needs a look"]]);
 });
+
+// ------------------------------------------------------------------ run layers
+import * as rl from "../../AIToolbox.Web/wwwroot/js/ductwork/run-layers.js";
+
+test("a run takes its layer's colour, and an item with no layer or a bad colour keeps the usual one", () => {
+  const layers = [{ runLayerId: 1, name: "Flex duct 4in", color: "#ea580c" }, { runLayerId: 2, name: "Flex duct 7in", color: "blue" }];
+  assert.equal(rl.layerOf(layers, { runLayerId: 1 }).name, "Flex duct 4in");
+  assert.equal(rl.colorOf(layers, { runLayerId: 1 }), "#ea580c");
+  assert.equal(rl.colorOf(layers, { runLayerId: 2 }), null);       // not #rrggbb: never handed to the canvas
+  assert.equal(rl.colorOf(layers, { runLayerId: null }), null);
+  assert.equal(rl.colorOf(layers, { runLayerId: 99 }), null);      // a layer that is not in the list
+  assert.equal(rl.layerOf(layers, null), null);
+});
+
+test("a run on a switched-off layer is not drawn, and a count of hidden layers is kept", () => {
+  const hidden = new Set([2]);
+  assert.equal(rl.isShown({ runLayerId: 2 }, hidden), false);
+  assert.equal(rl.isShown({ runLayerId: 1 }, hidden), true);
+  assert.equal(rl.isShown({ runLayerId: null }, hidden), true);    // boxes and runs with no layer always show
+  assert.equal(rl.hiddenCount([{ runLayerId: 1 }, { runLayerId: 2 }], hidden), 1);
+});
+
+test("the automatic layer name is the type and size with spaces tidied, and the dropdown starts with the automatic choice", () => {
+  assert.equal(rl.autoLayerName("  Flex   duct ", " 7in"), "Flex duct 7in");
+  assert.equal(rl.autoLayerName("Flex duct", null), "Flex duct");
+  assert.deepEqual(rl.layerOptions([{ runLayerId: 5, name: "Bedrooms" }], "Automatic (by type and size)"), [["", "Automatic (by type and size)"], [5, "Bedrooms"]]);
+  assert.deepEqual(rl.layerOptions([], null), [["", "No layer"]]);
+});
+
+test("hidden run layers are remembered per job and a blocked or broken store never throws", () => {
+  const data = {};
+  const store = { getItem: (k) => data[k] ?? null, setItem: (k, v) => { data[k] = v; } };
+  rl.saveHiddenRunLayers(3, new Set([7, 9]), store);
+  rl.saveHiddenRunLayers(4, new Set([1]), store);
+  assert.deepEqual([...rl.loadHiddenRunLayers(3, store)], [7, 9]);
+  assert.deepEqual([...rl.loadHiddenRunLayers(4, store)], [1]);
+  assert.deepEqual([...rl.loadHiddenRunLayers(5, store)], []);
+  data["dw.hiddenRunLayers"] = "not json";
+  assert.deepEqual([...rl.loadHiddenRunLayers(3, store)], []);
+  rl.saveHiddenRunLayers(3, new Set([1]), store);                   // repairs the broken value
+  assert.deepEqual([...rl.loadHiddenRunLayers(3, store)], [1]);
+  const blocked = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
+  assert.deepEqual([...rl.loadHiddenRunLayers(3, blocked)], []);
+  rl.saveHiddenRunLayers(3, new Set([1]), blocked);
+});

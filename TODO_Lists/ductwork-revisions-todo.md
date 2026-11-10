@@ -96,6 +96,13 @@ Design point to settle with the end user: because out-of-scope sheets are hidden
 - The Count sheet has an "Areas marked on the drawings" note under the totals saying how many items each area left out or contains, so a left-out item is never quietly missing.
 - Not done: clicking an area on the sheet to select it; editing an area's name or outline (remove and redraw); an item that straddles an area edge is deliberately in none.
 
+## 3c. Run layers (done, local)
+
+- Every traced run is on a **layer**: a named colour group for the job (migration 0020, `RunLayer`, `Entity.RunLayerId`). When a run is created it goes on the layer named after its type and size ("Flex duct 4in"), made on first use with the next colour from a palette; that is a one-time sorting at creation, nothing re-sorts it later. It can be put on any other layer in the Add run dialog (Layer) or later with Correct (Layer), and the move is a normal revision that can be undone.
+- The Layers button in the Review toolbar now lists the PDF's own layers and the job's run layers together. Each run layer has a show/hide box (this browser only, remembered per job), a colour picker and a name (saved with the job, audited), the number of runs on it and Remove (only when it has none). Runs are drawn in their layer's colour; the item card and the tree show it too.
+- Layers only change how runs look. They never change a count, a subtotal or a report. Hiding a layer hides its runs on the sheet only.
+- Not done: bulk-move several selected runs to a layer; showing layer names on the reports; a layer for items that are not runs.
+
 ## 4. Not to be touched meanwhile
 
 - The Lex plan set stays the untouched holdout: never used for gold, evaluation or tuning.

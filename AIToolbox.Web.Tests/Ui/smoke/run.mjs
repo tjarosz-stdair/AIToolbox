@@ -323,6 +323,86 @@ try {
     await s.waitFor("document.body.innerText.includes('has no scale set')", 5000, "the no-scale message");
   });
 
+  await step("runs go on layers named from their type and size, each with its own colour that can be changed, switched off and moved between", async () => {
+    const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
+    const choose = (sheetId) => s.eval(`(() => { const sel = document.querySelector('.dw-review-top select'); sel.value = ${JSON.stringify(sheetId)}; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const spot = (px, py) => s.eval(`(() => { const vp = document.querySelector('.dw-viewport').getBoundingClientRect(); const page = document.querySelector('.dw-page'); const t = page.style.transform.match(/translate\\(([-\\d.]+)px, ([-\\d.]+)px\\) scale\\(([\\d.]+)\\)/); const k = Number(t[3]) * (page.width / 612); return { x: vp.x + Number(t[1]) + ${px} * k, y: vp.y + Number(t[2]) + ${py} * k }; })()`);
+    const click = async (px, py) => { const p = await spot(px, py); await s.clickAt(p.x, p.y); };
+    const trace = (...pts) => pts.reduce((chain, [x, y]) => chain.then(() => click(x, y)), Promise.resolve());
+    // The opaque colours of the overlay around a page point, as [r, g, b] triples: what is really drawn there.
+    const colorsAt = async (px, py) => { const p = await spot(px, py); return s.eval(`(() => { const c = document.querySelector('.dw-overlay-canvas'); const r = c.getBoundingClientRect(); const k = c.width / r.width; const d = c.getContext('2d').getImageData(Math.round((${p.x} - r.x - 3) * k), Math.round((${p.y} - r.y - 3) * k), Math.round(7 * k), Math.round(7 * k)).data; const out = []; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) out.push([d[i], d[i + 1], d[i + 2]]); return out; })()`); };
+    const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const drawnIn = async (px, py, color) => { const want = hex(color); return (await colorsAt(px, py)).some((c) => c.every((v, i) => Math.abs(v - want[i]) <= 16)); };
+    const layersNow = async () => (await state()).runLayers;
+    const openLayers = () => s.eval("(() => { const d = document.querySelector('[data-layers]'); if (d && !d.open) d.querySelector('summary').click(); })()");
+    const setInput = (selector, value) => s.eval(`(() => { const i = document.querySelector(${JSON.stringify(selector)}); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+
+    await tab("review", "To review");
+    await choose("s2");
+    await s.waitFor("!!document.querySelector('.dw-page')?.style.transform", 10000, "the sheet to be drawn");
+    await s.waitFor("!!document.querySelector('[data-layers] summary')", 8000, "the Layers control");
+
+    // The run traced earlier went on the layer named after its type and size, and the Layers control lists it with its own colour.
+    await openLayers();
+    await s.waitFor("!!document.querySelector('[data-run-layer]')", 5000, "the run layer row");
+    let layers = await layersNow();
+    if (layers.length !== 1 || layers[0].name !== "Flex duct 7in") throw new Error("Expected one layer named after the first run: " + JSON.stringify(layers));
+    const first = layers[0];
+    await new Promise((r) => setTimeout(r, 400));
+    if (!(await drawnIn(400, 200, first.color))) throw new Error(`The 7in run is not drawn in its layer's colour ${first.color}.`);
+
+    // A second run, 4in, makes a second layer with a different colour.
+    await s.click("button[title^='Click along a duct']");
+    await s.waitFor("document.querySelector('.dw-toolhint')?.innerText.includes('Click along the duct')", 4000, "the trace hint");
+    await trace([210, 200], [210, 390]);
+    await s.press("Enter");
+    await s.waitFor("/\\d+\\.\\d\\d ft along the line/.test(document.querySelector('.dw-dialog')?.innerText || '')", 5000, "the Add a duct run dialog for the 4in run");
+    await s.eval("(() => { const i = document.querySelectorAll('.dw-dialog input.form-control')[1]; i.value = '4in'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    const choice = await s.eval("(() => { const sel = document.querySelector('.dw-dialog select[data-layer-choice], .dw-dialog .dw-formgrid select:last-of-type'); return null; })()");
+    void choice;
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Add run').click()");
+    await wait(async () => (await layersNow()).length === 2, "the second layer to be made");
+    layers = await layersNow();
+    const second = layers.find((l) => l.name === "Flex duct 4in");
+    if (!second || second.color === first.color) throw new Error("The 4in layer is missing or has the same colour: " + JSON.stringify(layers));
+    await new Promise((r) => setTimeout(r, 400));
+    if (!(await drawnIn(210, 300, second.color))) throw new Error(`The 4in run is not drawn in its layer's colour ${second.color}.`);
+    if (!(await drawnIn(400, 200, first.color))) throw new Error("Adding the second run changed how the first is drawn.");
+
+    // Changing a layer's colour redraws its runs at once, and is saved with the job.
+    await openLayers();
+    await setInput(`[data-run-layer-color="${first.runLayerId}"]`, "#7c3aed");
+    await wait(async () => (await layersNow()).find((l) => l.runLayerId === first.runLayerId).color === "#7c3aed", "the colour to be saved");
+    await new Promise((r) => setTimeout(r, 400));
+    if (!(await drawnIn(400, 200, "#7c3aed"))) throw new Error("The 7in run was not redrawn in the new colour.");
+
+    // Switching a layer off hides its runs on the sheet only: they stay in the tree, and the choice is remembered.
+    await openLayers();
+    await s.eval(`document.querySelector('[data-run-layer-show="${first.runLayerId}"]').click()`);
+    await new Promise((r) => setTimeout(r, 400));
+    if (await drawnIn(400, 200, "#7c3aed")) throw new Error("A switched-off layer's run is still drawn.");
+    if (!(await drawnIn(210, 300, second.color))) throw new Error("Switching one layer off hid the other layer's run too.");
+    if (!/Layers \(1 hidden\)/.test(await s.eval("document.querySelector('[data-layers] summary').textContent"))) throw new Error("The Layers button does not say a layer is hidden.");
+    if (!String(await s.eval("localStorage.getItem('dw.hiddenRunLayers')")).includes(String(first.runLayerId))) throw new Error("The hidden layer was not remembered.");
+    if ((await s.eval("[...document.querySelectorAll('.dw-tree .dw-node-g')].filter((n) => /Flex duct/.test(n.textContent)).length")) < 2) throw new Error("A hidden layer's runs left the tree.");
+    await openLayers();
+    await s.eval(`document.querySelector('[data-run-layer-show="${first.runLayerId}"]').click()`);
+    await new Promise((r) => setTimeout(r, 400));
+    if (!(await drawnIn(400, 200, "#7c3aed"))) throw new Error("Switching the layer back on did not bring its runs back.");
+
+    // A run can be moved to another layer from Correct, and its card says which layer it is on.
+    await s.eval("(() => { const d = document.querySelector('[data-layers]'); if (d?.open) d.querySelector('summary').click(); })()");   // the list covers part of the sheet
+    await click(350, 200);
+    await s.waitFor("document.querySelector('[data-layer-line]')?.innerText.includes('Flex duct 7in')", 5000, "the card of the 7in run with its layer");
+    await s.eval("[...document.querySelectorAll('.dw-itempanel button')].find((b) => b.textContent.startsWith('Correct')).click()");
+    await s.waitFor("document.querySelector('.dw-dialog')", 5000, "the Correct dialog");
+    await s.eval(`(() => { const sel = [...document.querySelectorAll('.dw-dialog select')].find((x) => [...x.options].some((o) => o.textContent === 'Flex duct 4in')); sel.value = String(${second.runLayerId}); sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Save').click()");
+    await s.waitFor("document.querySelector('[data-layer-line]')?.innerText.includes('Flex duct 4in')", 5000, "the card to show the new layer");
+    await new Promise((r) => setTimeout(r, 400));
+    if (!(await drawnIn(400, 200, second.color))) throw new Error("The moved run is not drawn in its new layer's colour.");
+  });
+
   await step("a product is added on Setup, and another is added on the fly while correcting an item, which then uses it", async () => {
     const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
     const fillDialog = (values) => s.eval(`(() => { const d = [...document.querySelectorAll('.dw-dialog')].pop(); const inputs = d.querySelectorAll('input.form-control'); const set = (i, v) => { inputs[i].value = v; inputs[i].dispatchEvent(new Event('input', { bubbles: true })); }; ${values}; })()`);

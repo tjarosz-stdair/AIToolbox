@@ -42,6 +42,9 @@ public sealed record EntityEdit
     /// <summary>The product from the job's list the item is bought as.</summary>
     public long? JobProductId { get; init; }
     public bool ClearJobProduct { get; init; }
+    /// <summary>Move a run to another of the job's layers, or take it off its layer.</summary>
+    public long? RunLayerId { get; init; }
+    public bool ClearRunLayer { get; init; }
 }
 
 public sealed record NewManualEntity
@@ -64,6 +67,8 @@ public sealed record NewManualEntity
     /// <summary>A traced duct run. When given, the item is a run: its unit is LF, its quantity is measured from the path and the view's scale, and its box is the path's bounding box.</summary>
     public IReadOnlyList<double[]>? Path { get; init; }
     public long? JobProductId { get; init; }
+    /// <summary>The layer a traced run goes on. When none is given a run is put on the layer named after its type and size.</summary>
+    public long? RunLayerId { get; init; }
 }
 
 public sealed record EntityRevisionRecord
@@ -313,6 +318,14 @@ public sealed class EntityReviewRepository
 
             if (edit.ClearJobProduct) state = state with { JobProductId = null };
             else if (edit.JobProductId is { } product) state = state with { JobProductId = product };
+            if (edit.ClearRunLayer) state = state with { RunLayerId = null };
+            else if (edit.RunLayerId is { } layer)
+            {
+                if (state.PathJson is null) throw new JobRuleViolationException("Only a traced run can be on a layer.");
+                if (layer != current.RunLayerId) await RunLayerRepository.RequireOnJobAsync(t, layer);
+                state = state with { RunLayerId = layer };
+            }
+
             // A product is sold in one unit, so it can only go on items counted in that unit. Checked last, against the unit the item will have.
             if (state.JobProductId is { } chosen && (chosen != current.JobProductId || state.Unit != current.Unit)) await RequireProductFitsAsync(t, chosen, state.Unit);
 
@@ -362,6 +375,14 @@ public sealed class EntityReviewRepository
 
             if (item.JobProductId is { } chosenProduct) await RequireProductFitsAsync(t, chosenProduct, unit);
 
+            // A run goes on the layer a person chose, or else on the layer named after its type and size (made if the job has none yet).
+            long? runLayerId = null;
+            if (pathJson is not null)
+            {
+                if (item.RunLayerId is { } chosenLayer) { await RunLayerRepository.RequireOnJobAsync(t, chosenLayer); runLayerId = chosenLayer; }
+                else runLayerId = await RunLayerRepository.FindOrCreateForAsync(t, type, Clean(item.Size, 100));
+            }
+
             var taskId = await ManualTaskAsync(t, producerId, context.ActorEmail!);
             await using var command = t.Connection.CreateCommand();
             command.Transaction = t.Transaction;
@@ -369,10 +390,10 @@ public sealed class EntityReviewRepository
                 """
                 INSERT INTO ductwork.Entity (JobId, BuildingTypeId, ProducerId, ProcessingTaskId, DetectionId, Type, Category, Tag, Size, Manufacturer, Model, CustomerPartCode,
                     Quantity, Unit, Method, Family, Confidence, SurfacedAs, ReviewLevelAtCreation, ReviewStatus, Disposition, DispositionReason, ResolutionSource, SheetViewId,
-                    BoxX0, BoxY0, BoxX1, BoxY1, Evidence, PathJson, JobProductId)
+                    BoxX0, BoxY0, BoxX1, BoxY1, Evidence, PathJson, JobProductId, RunLayerId)
                 OUTPUT INSERTED.EntityId
                 VALUES (@j, @bt, @p, @task, @det, @type, @cat, @tag, @size, @man, @model, @part, @qty, @unit, 'Manual', NULL, 1, 'Batch', @level, 'Manual', @disp, @why, 'UserAdded', @sv,
-                    @x0, @y0, @x1, @y1, @ev, @path, @product);
+                    @x0, @y0, @x1, @y1, @ev, @path, @product, @layer);
                 """;
             void P(string name, object? value) => command.Parameters.AddWithValue(name, value ?? DBNull.Value);
             P("@j", jobId); P("@bt", item.BuildingTypeId); P("@p", producerId); P("@task", taskId); P("@det", "manual-" + Guid.NewGuid().ToString("N"));
@@ -380,7 +401,7 @@ public sealed class EntityReviewRepository
             P("@man", Clean(item.Manufacturer, 100)); P("@model", Clean(item.Model, 100)); P("@part", Clean(item.CustomerPartCode, 100));
             P("@qty", quantity); P("@unit", unit.ToString()); P("@level", t.Job.ReviewLevel.ToString()); P("@disp", item.Disposition.ToString());
             P("@why", item.Disposition is Disposition.Excluded or Disposition.FactoryFurnished ? why : null); P("@sv", item.SheetViewId);
-            P("@x0", box?.X0); P("@y0", box?.Y0); P("@x1", box?.X1); P("@y1", box?.Y1); P("@ev", Clean(item.Evidence, 1000)); P("@path", pathJson); P("@product", item.JobProductId);
+            P("@x0", box?.X0); P("@y0", box?.Y0); P("@x1", box?.X1); P("@y1", box?.Y1); P("@ev", Clean(item.Evidence, 1000)); P("@path", pathJson); P("@product", item.JobProductId); P("@layer", runLayerId);
             var id = Convert.ToInt64(await command.ExecuteScalarAsync(t.Token), CultureInfo.InvariantCulture);
 
             var created = (await ReadAsync(t.Connection, t.Transaction, "WHERE EntityId = @id", t.Token, ("@id", id)))!;
@@ -473,6 +494,7 @@ public sealed class EntityReviewRepository
         public int? PacksOverride { get; init; }
         public string? PackFlagAck { get; init; }
         public long? JobProductId { get; init; }
+        public long? RunLayerId { get; init; }
     }
 
     private static EntityState StateOf(EntityRecord e) => new()
@@ -480,7 +502,7 @@ public sealed class EntityReviewRepository
         BuildingTypeId = e.BuildingTypeId, SheetViewId = e.SheetViewId, Type = e.Type, Category = e.Category, Tag = e.Tag, Size = e.Size, Manufacturer = e.Manufacturer,
         Model = e.Model, CustomerPartCode = e.CustomerPartCode, Quantity = e.Quantity, Unit = e.Unit, ReviewStatus = e.ReviewStatus, Disposition = e.Disposition,
         DispositionReason = e.DispositionReason, ResolutionSource = e.ResolutionSource, ResolvedByRuleId = e.ResolvedByRuleId,
-        PathJson = e.PathJson, PacksOverride = e.PacksOverride, PackFlagAck = e.PackFlagAck, JobProductId = e.JobProductId
+        PathJson = e.PathJson, PacksOverride = e.PacksOverride, PackFlagAck = e.PackFlagAck, JobProductId = e.JobProductId, RunLayerId = e.RunLayerId
     };
 
     private static async Task<EntityRecord> ApplyAsync(JobTxn t, EntityRecord current, EntityState after, string action, string? reason, int? undoOf, string? summary, string? auditAction)
@@ -491,13 +513,13 @@ public sealed class EntityReviewRepository
             UPDATE ductwork.Entity
             SET BuildingTypeId = @bt, SheetViewId = @sv, Type = @type, Category = @cat, Tag = @tag, Size = @size, Manufacturer = @man, Model = @model, CustomerPartCode = @part,
                 Quantity = @qty, Unit = @unit, ReviewStatus = @rs, Disposition = @disp, DispositionReason = @why, ResolutionSource = @res, ResolvedByRuleId = @rule, Revision = @next,
-                PathJson = @path, PacksOverride = @packs, PackFlagAck = @ack, JobProductId = @product
+                PathJson = @path, PacksOverride = @packs, PackFlagAck = @ack, JobProductId = @product, RunLayerId = @layer
             WHERE EntityId = @id AND Revision = @cur;
             """, t.Token,
             ("@bt", after.BuildingTypeId), ("@sv", after.SheetViewId), ("@type", after.Type), ("@cat", after.Category), ("@tag", after.Tag), ("@size", after.Size),
             ("@man", after.Manufacturer), ("@model", after.Model), ("@part", after.CustomerPartCode), ("@qty", after.Quantity), ("@unit", after.Unit.ToString()),
             ("@rs", after.ReviewStatus.ToString()), ("@disp", after.Disposition.ToString()), ("@why", after.DispositionReason), ("@res", after.ResolutionSource.ToString()), ("@rule", after.ResolvedByRuleId),
-            ("@path", after.PathJson), ("@packs", after.PacksOverride), ("@ack", after.PackFlagAck), ("@product", after.JobProductId),
+            ("@path", after.PathJson), ("@packs", after.PacksOverride), ("@ack", after.PackFlagAck), ("@product", after.JobProductId), ("@layer", after.RunLayerId),
             ("@next", next), ("@id", current.EntityId), ("@cur", current.Revision));
         if (moved == 0) throw new EntityConflictException(current.Revision, current.Revision + 1);
 
