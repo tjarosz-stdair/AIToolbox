@@ -336,10 +336,16 @@ export async function render(container, ctx) {
   const handleTool = async (ev) => {
     const sheet = currentSheet();
     if (!sheet) return;
-    if (ev.tool === "add") await addItemDialog(sheet, ev.point);
-    else if (ev.tool === "calibrate") await calibrate(sheet, ev.points);
-    else if (ev.tool === "trace") await traceRun(sheet, ev.points);
-    else if (ev.tool === "region") await addRegion(sheet, ev.polygon);
+    try {
+      if (ev.tool === "add") await addItemDialog(sheet, ev.point);
+      else if (ev.tool === "calibrate") await calibrate(sheet, ev.points);
+      else if (ev.tool === "trace") await traceRun(sheet, ev.points);
+      else if (ev.tool === "region") await addRegion(sheet, ev.polygon);
+    } catch (error) {
+      // Never fail silently: say so, and give a trace back rather than losing it.
+      toast(`That did not work: ${error?.message || error}`, "error", 9000);
+      if (ev.tool === "trace") st.viewer.resumeTrace(ev.points);
+    }
   };
 
   const addItemDialog = async (sheet, point) => {
@@ -372,8 +378,8 @@ export async function render(container, ctx) {
   const traceRun = async (sheet, points) => {
     const view = geo.viewAt(sheet.views, points[0]);
     if (!view || !view.scaleRatio) {
-      toast(`${view ? `The view "${view.title}"` : "This sheet"} has no scale set, so a run on it cannot be measured. Use Calibrate (or set the scale on the Setup tab) first.`, "error", 8000);
-      setTool("select");
+      toast(view ? `The view "${view.title}" has no scale set, so a run on it cannot be measured. Your line is still on the sheet: use Calibrate (or set the scale on the Setup tab), then trace again.` : "The line starts outside every view on this sheet, so there is no scale to measure it with. Your line is still on the sheet: start it inside a view, or add one on the Setup tab.", "error", 12000);
+      st.viewer.resumeTrace(points);
       return;
     }
 
@@ -382,7 +388,9 @@ export async function render(container, ctx) {
     st.retraceId = null;
     if (retrace) {
       const updated = await ctx.edit(() => ctx.api.patch(`/jobs/${ctx.jobId}/entities/${retrace.publicId}`, { expectedRevision: retrace.revision, reason: "Traced again", path: points, viewId: view.viewId }), { ok: `Measured again: ${feet.toFixed(2)} ft.` });
-      if (updated) { applyUpdated(updated); selectItem(updated.publicId); }
+      if (!updated) { st.retraceId = retrace.publicId; st.viewer.resumeTrace(points); return; }
+      applyUpdated(updated);
+      selectItem(updated.publicId);
       setTool("select");
       return;
     }
@@ -403,12 +411,12 @@ export async function render(container, ctx) {
         h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Building type", f.building), field("Product", f.product, "Optional. Packs are worked out from it."), field("Note", f.note))),
       actions: [{ label: "Cancel" }, { label: "Add run", kind: "primary", validate: () => (f.type.value.trim() ? null : "A run needs a type.") }]
     });
-    if (result !== "Add run") return;
+    if (result !== "Add run") { st.viewer.resumeTrace(points); return; }   // cancelled: the line stays so it can be saved, edited or dropped
     const created = await ctx.edit(() => ctx.api.post(`/jobs/${ctx.jobId}/entities`, {
       type: f.type.value.trim(), size: f.size.value.trim() || null, tag: f.tag.value.trim() || null, unit: "LF", quantity: 1,
       buildingTypeId: f.building.value === "" ? null : Number(f.building.value), viewId: view.viewId, path: points, evidence: f.note.value.trim() || null, jobProductId: chosenProductId(f.product)
     }), { ok: "Run added." });
-    if (!created) return;
+    if (!created) { st.viewer.resumeTrace(points); return; }
     setEntities([...st.entities, created]);
     setTool("select");
     selectItem(created.publicId);

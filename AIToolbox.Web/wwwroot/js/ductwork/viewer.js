@@ -27,6 +27,7 @@ export class SheetViewer {
     this.selectedId = null;
     this.tool = "select";                   // select | add | calibrate | region
     this.draft = null;                      // what the current tool has so far: points, or a rubber band
+    this.pending = null;                    // a finished trace that is waiting to be saved: kept on the sheet so it never just vanishes
     this._renderTask = null;
     this._renderTimer = null;
     this._bitmapScale = 0;
@@ -132,9 +133,26 @@ export class SheetViewer {
     while (pts.length > 1 && geo.distance(pts[pts.length - 1], pts[pts.length - 2]) < 2) pts.pop();
     if (pts.length < 2) return false;
     this.draft = null;
+    this.pending = pts;
     this.draw();
     this.opts.onTool?.({ tool: "trace", points: pts });
     return true;
+  }
+
+  /** Puts a finished trace back as the line being traced, so a cancelled or refused save does not lose it: Enter tries again, Backspace edits it, Esc abandons it. */
+  resumeTrace(points) {
+    this.pending = null;
+    this.tool = "trace";
+    this.draft = { kind: "line", points: points.map((p) => p.slice()), cursor: null };
+    this.viewport.classList.add("dw-tool-active");
+    this.draw();
+  }
+
+  /** Stops showing the line that was waiting to be saved (it was saved, or given up). */
+  clearPending() {
+    if (!this.pending) return;
+    this.pending = null;
+    this.draw();
   }
 
   /** Takes back the last point of the line being traced. */
@@ -150,6 +168,7 @@ export class SheetViewer {
   setTool(tool) {
     this.tool = tool;
     this.draft = null;
+    this.pending = null;
     this.viewport.classList.toggle("dw-tool-active", tool !== "select");
     this.draw();
   }
@@ -232,6 +251,7 @@ export class SheetViewer {
     if (selected) this._drawItem(ctx, selected, true);
 
     this._drawDraft(ctx);
+    this._drawPending(ctx);
   }
 
   /** A traced duct run: drawn as the line itself, not as a box. */
@@ -356,6 +376,30 @@ export class SheetViewer {
       ctx.fillStyle = "#fff";
       ctx.fillText(region.label, top[0] + 5, top[1] - 5);
     }
+    ctx.restore();
+  }
+
+  /** A traced line waiting for its dialog or its save: dashed, with the reason it is not a saved run yet. */
+  _drawPending(ctx) {
+    const pts = this.pending?.map((p) => geo.toScreen(this.view, p[0], p[1]));
+    if (!pts || pts.length < 2) return;
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#7c3aed";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([9, 6]);
+    this._strokePolyline(ctx, pts);
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#7c3aed";
+    for (const [x, y] of [pts[0], pts[pts.length - 1]]) { ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); }
+    ctx.font = "12px system-ui, sans-serif";
+    const label = "Not saved yet";
+    const w = ctx.measureText(label).width + 10;
+    const [x, y] = pts[pts.length - 1];
+    ctx.fillRect(x + 10, y + 8, w, 18);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(label, x + 15, y + 21);
     ctx.restore();
   }
 

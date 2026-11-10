@@ -301,6 +301,11 @@ try {
     if (run.unit !== "LF" || Math.abs(run.quantity - shown) > 0.011 || run.path.length !== 3 || run.type !== "Flex duct" || run.size !== "7in") throw new Error(`The run was saved wrongly: ${JSON.stringify(run)}`);
     await s.waitFor(`document.querySelector('[data-run-length]')?.innerText.includes('${run.quantity} ft')`, 5000, "the run's length in the panel");
 
+    // The saved run must be visible on the sheet as a line: coloured pixels of the overlay all along the path, not only in the panel.
+    const inked = async (px, py) => { const p = await spot(px, py); return s.eval(`(() => { const c = document.querySelector('.dw-overlay-canvas'); const r = c.getBoundingClientRect(); const k = c.width / r.width; const d = c.getContext('2d').getImageData(Math.round((${p.x} - r.x - 3) * k), Math.round((${p.y} - r.y - 3) * k), Math.round(7 * k), Math.round(7 * k)).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; })()`); };
+    await new Promise((r) => setTimeout(r, 1500));
+    for (const [px, py] of [[250, 200], [400, 200], [500, 300]]) if ((await inked(px, py)) < 3) throw new Error(`The run was saved but its line is not drawn on the sheet at page point (${px}, ${py}). ` + JSON.stringify(await s.eval(`(() => { const c = document.querySelector('.dw-overlay-canvas'); const r = c.getBoundingClientRect(); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return { spot: null, rect: [r.x, r.y, r.width, r.height], canvas: [c.width, c.height], opaque: n, items: document.querySelectorAll('.dw-node-i').length }; })()`)) + ' ' + JSON.stringify(await spot(px, py)));
+
     // Clicking the line (not the empty space inside its box) selects it; clicking inside the box away from the line does not.
     await s.eval("document.querySelector('.dw-itempanel button.btn-link.ms-auto')?.click()");           // Close the panel, clearing the selection
     await s.waitFor("!document.querySelector('[data-run-length]')", 4000, "the panel to close");

@@ -164,10 +164,12 @@ export function viewAt(views, point) {
   const containing = outlined.filter((v) => pointInPolygon(point, v.polygon));
   if (containing.length) {
     const size = (v) => { const b = polylineBox(v.polygon); return (b.x1 - b.x0) * (b.y1 - b.y0); };
-    return containing.sort((a, b) => size(a) - size(b))[0];
+    // The smallest outline wins; between equals, the one with a scale (a run can only be measured against one).
+    return containing.sort((a, b) => size(a) - size(b) || Number(Boolean(b.scaleRatio)) - Number(Boolean(a.scaleRatio)))[0];
   }
 
-  return (views || []).find((v) => !Array.isArray(v.polygon) || v.polygon.length < 3) || null;
+  const whole = (views || []).filter((v) => !Array.isArray(v.polygon) || v.polygon.length < 3);
+  return whole.find((v) => v.scaleRatio) || whole[0] || null;
 }
 
 /** The real length in feet that a drawn distance in points stands for at a scale. */
