@@ -691,3 +691,19 @@ public sealed class SheetRepository
         return list;
     }
 }
+
+/// <summary>Why a sheet is (or is not) part of the takeoff, so a screen can say it instead of showing an unticked box nobody can explain.</summary>
+public static class SheetScope
+{
+    public const string DuplicateReason = "Identical to another page already on this job";
+    public const string ByPersonReason = "Left out by a person";
+
+    /// <summary>Null while the sheet is in scope. Otherwise the best explanation the data supports: a duplicate, then another discipline, then a person's choice.</summary>
+    public static string? OutOfScopeReason(SheetRecord sheet)
+    {
+        if (sheet.InScope) return null;
+        if (sheet.DuplicateOfPublicId is not null) return DuplicateReason;
+        if (!SheetRepository.IsCountableDiscipline(sheet.Discipline)) return $"Not mechanical ({sheet.Discipline!.Trim()})";
+        return ByPersonReason;
+    }
+}

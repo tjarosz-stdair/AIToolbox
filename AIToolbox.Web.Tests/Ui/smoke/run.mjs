@@ -216,6 +216,43 @@ try {
     if (!sheet.views.length) throw new Error("A whole-page view was not created for the sheet.");
   });
 
+  await step("a sheet is edited from Review, says where it went when left out, and can be brought back", async () => {
+    const first = (await state()).sheets[0];
+    const id = first.sheetId, title0 = first.title || "";
+    const sheetNow = async () => (await state()).sheets.find((x) => x.sheetId === id);
+    const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
+    const choose = (sheetId) => s.eval(`(() => { const sel = document.querySelector('.dw-review-top select'); sel.value = ${JSON.stringify(sheetId)}; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    // Opens Edit sheet, sets the title and (optionally) flips the include box, then saves.
+    const edit = async ({ title, flipInclude }) => {
+      await s.click("[data-edit-sheet]");
+      await s.waitFor("document.querySelector('.dw-dialog')", 5000, "the Edit sheet dialog");
+      await s.eval(`(() => { const t = document.querySelectorAll('.dw-dialog input.form-control')[1]; t.value = ${JSON.stringify(title)}; t.dispatchEvent(new Event('input', { bubbles: true }));
+        if (${flipInclude}) document.querySelector('.dw-dialog input[type=checkbox]').click(); })()`);
+      await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Save').click()");
+    };
+
+    // Leave the sheet that is on screen out of the takeoff, and rename it on the way.
+    await choose(id);
+    await edit({ title: "Renamed plan", flipInclude: true });
+    await wait(async () => { const x = await sheetNow(); return x.title === "Renamed plan" && x.inScope === false; }, "the edit to reach the server");
+    if ((await sheetNow()).outOfScopeReason !== "Left out by a person") throw new Error("The server did not give a reason.");
+    await s.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.startsWith('Left-out pages (1)'))", 6000, "the Left-out pages button");
+
+    // The Drawings tab says why, in words.
+    await tab("drawings", "out of scope: 1 left out by a person", "Include in takeoff");
+    await s.waitFor("document.querySelector('[data-scope-reason]')?.innerText.includes('Left out by a person')", 5000, "the reason beside the sheet");
+
+    // Back on Review the sheet can be shown again, and brought back into the takeoff (and its title put back).
+    await tab("review", "Left-out pages (1)");
+    await s.click("[data-show-left-out]");
+    await s.waitFor("[...document.querySelectorAll('.dw-review-top option')].some((o) => o.textContent.startsWith('(left out)'))", 5000, "the left-out sheet in the list");
+    await choose(id);
+    await s.waitFor("document.querySelector('[data-left-out]')?.innerText.includes('Left out of the takeoff')", 5000, "the left-out note in the sheet panel");
+    await edit({ title: title0, flipInclude: true });
+    await wait(async () => { const x = await sheetNow(); return x.inScope === true && x.title === title0; }, "the sheet to be included again");
+    if ((await sheetNow()).outOfScopeReason) throw new Error("A sheet that is included again still has a reason for being left out.");
+  });
+
   await step("a file is uploaded in pieces, each checked, and arrives whole", async () => {
     const result = await s.eval(`(async () => {
       const { Upload } = await import('/js/ductwork/uploader.js'); const { createApi } = await import('/js/ductwork/api.js');

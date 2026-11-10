@@ -78,6 +78,7 @@ public class SheetApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabase
 
         var edited = await RunAsync(() => _h.SheetsApi(Editor, tab, token).Update(job, sheet, new UpdateSheetRequest("M9.9", "Roof plan", null, "Detail", false), default));
         Assert.Equal(("M9.9", "Roof plan", "Detail", false), (edited["sheetNumber"].GetString(), edited["title"].GetString(), edited["kind"].GetString(), edited["inScope"].GetBoolean()));
+        Assert.Equal("Left out by a person", edited["outOfScopeReason"].GetString());        // the screen can say why it is unticked
 
         var other = await _h.NewJobAsync();
         var (otherTab, otherToken) = await _h.EditorLocksAsync(other);

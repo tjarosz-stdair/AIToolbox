@@ -745,3 +745,31 @@ test("sheet reading is asked for once, waited for, and given up on after a secon
   // The newest task is the one that counts.
   assert.equal(nextStep(unread, [task({ processingTaskId: 1, status: "Running" }), task({ processingTaskId: 2, status: "Succeeded" })], 1).action, "wait");
 });
+
+test("which sheets Review offers, and why a sheet is out of scope", async () => {
+  const { reviewSheets, outOfScopeReason, scopeSummary, sheetChanges, sortSheets } = await import("../../AIToolbox.Web/wwwroot/js/ductwork/sheet-scope.js");
+  const sheet = (over) => ({ sheetId: "s", fileId: "a", pageNo: 1, inScope: true, kind: "Plan", sheetNumber: "M1.1", title: "Plan", discipline: "Mechanical", duplicateOf: null, ...over });
+  const all = [sheet({ sheetId: "p2", pageNo: 2 }), sheet({ sheetId: "e1", pageNo: 3, inScope: false, discipline: "Electrical", sheetNumber: "E1.1" }),
+    sheet({ sheetId: "d1", fileId: "b", pageNo: 1, inScope: false, duplicateOf: "p2" }), sheet({ sheetId: "p1", pageNo: 1 })];
+
+  assert.deepEqual(reviewSheets(all).map((s) => s.sheetId), ["p1", "p2"]);                       // left-out pages are not offered, and the rest is in file/page order
+  assert.deepEqual(reviewSheets(all, true).map((s) => s.sheetId), ["p1", "p2", "e1", "d1"]);     // unless asked for
+  assert.deepEqual(sortSheets(all).map((s) => s.sheetId), ["p1", "p2", "e1", "d1"]);
+
+  assert.equal(outOfScopeReason(all[0]), null);                                                   // in scope: nothing to explain
+  assert.equal(outOfScopeReason(all[1]), "Not mechanical (Electrical)");
+  assert.equal(outOfScopeReason(all[2]), "Identical to another page already on this job");
+  assert.equal(outOfScopeReason(sheet({ inScope: false })), "Left out by a person");              // a mechanical sheet somebody switched off
+  assert.equal(outOfScopeReason(sheet({ inScope: false, outOfScopeReason: "From the server" })), "From the server");
+  assert.equal(outOfScopeReason(sheet({ inScope: false, discipline: "HVAC" })), "Left out by a person");
+
+  assert.equal(scopeSummary([all[0], all[3]]), null);
+  assert.equal(scopeSummary(all), "2 of 4 pages are out of scope: 1 Electrical (not mechanical), 1 duplicate.");
+  assert.equal(scopeSummary([sheet({ inScope: false })]), "1 of 1 page is out of scope: 1 left out by a person.");
+
+  // Only what changed is sent, so an unchanged field is not rewritten.
+  const form = { sheetNumber: " M1.1 ", title: "Plan", discipline: "Mechanical", kind: "Plan", inScope: true };
+  assert.deepEqual(sheetChanges(all[0], form), {});
+  assert.deepEqual(sheetChanges(all[0], { ...form, title: "Mechanical plan", kind: "Detail", inScope: false }), { title: "Mechanical plan", kind: "Detail", inScope: false });
+  assert.deepEqual(sheetChanges(sheet({ title: null, discipline: null }), { ...form, title: "", discipline: "" }), {});   // empty and missing are the same
+});

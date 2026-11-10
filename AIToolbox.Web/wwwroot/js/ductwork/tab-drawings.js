@@ -5,8 +5,8 @@ import { Upload, UploadCancelled } from "./uploader.js";
 import { openPdf, readPages } from "./pdfpages.js";
 import { describeUpload, visibleUploads, resumeProblem, namesDiffer } from "./upload-list.js";
 import { filesNeedingSheets, nextStep, TASK_TYPE } from "./sheet-reading.js";
-
-const KINDS = ["Plan", "Schedule", "Legend", "Notes", "Detail", "Riser", "Other"];
+import { KINDS, outOfScopeReason, scopeSummary } from "./sheet-scope.js";
+import { editSheetDialog } from "./sheet-edit.js";
 
 export async function render(container, ctx) {
   const uploads = h("div", { class: "dw-uploads" });
@@ -322,24 +322,30 @@ function sheetsTable(ctx, files, sheets, refresh) {
   };
 
   const rows = sheets.map((s) => {
+    const why = outOfScopeReason(s);
     const number = h("input", { class: "form-control form-control-sm", value: s.sheetNumber || "", disabled: !can, maxlength: 40, "aria-label": `Sheet number of page ${s.pageNo}` });
     const title = h("input", { class: "form-control form-control-sm", value: s.title || "", disabled: !can, maxlength: 200, "aria-label": `Title of page ${s.pageNo}` });
     const kind = select(KINDS, s.kind, { disabled: !can, "aria-label": `Kind of page ${s.pageNo}` });
-    const scope = h("input", { type: "checkbox", class: "form-check-input", checked: s.inScope, disabled: !can, "aria-label": `Page ${s.pageNo} is in scope` });
+    const scope = h("input", { type: "checkbox", class: "form-check-input", checked: s.inScope, disabled: !can, "aria-label": `Page ${s.pageNo} is included in the takeoff`, title: "Include this page in the takeoff. Pages left out are skipped by detectors and are not reviewed or counted." });
     number.addEventListener("change", () => patch(s, { sheetNumber: number.value }));
     title.addEventListener("change", () => patch(s, { title: title.value }));
     kind.addEventListener("change", () => patch(s, { kind: kind.value }));
     scope.addEventListener("change", () => patch(s, { inScope: scope.checked }));
     return h("tr", { class: s.inScope ? "" : "text-muted" },
       h("td", {}, h("div", { class: "small text-muted" }, fileNames.get(s.fileId) || ""), `p. ${s.pageNo}`),
-      h("td", {}, number), h("td", {}, title), h("td", {}, kind), h("td", { class: "text-center" }, scope),
+      h("td", {}, number), h("td", {}, title), h("td", {}, kind),
+      h("td", { class: "text-center" }, scope, why ? h("div", { class: "small", dataset: { scopeReason: "" } }, why) : null),
       h("td", {}, [s.hasTextLayer ? null : badge("no text", "warning"), s.duplicateOf ? badge("duplicate", "secondary") : null, s.views.length ? badge(`${s.views.length} view(s)`, "light") : null]),
-      h("td", { class: "text-end" }, h("a", { class: "btn btn-outline-primary btn-sm", href: `#/review/${s.sheetId}` }, "Open")));
+      h("td", { class: "text-end text-nowrap" },
+        h("button", { class: "btn btn-outline-secondary btn-sm me-1", type: "button", disabled: !can, dataset: { editSheet: "" }, onclick: async () => { if (await editSheetDialog(ctx, s)) await refresh(); } }, "Edit…"),
+        h("a", { class: "btn btn-outline-primary btn-sm", href: `#/review/${s.sheetId}` }, "Open")));
   });
 
+  const summary = scopeSummary(sheets);
   return h("div", { class: "dw-card" }, h("h2", {}, `Sheets (${sheets.length})`),
-    h("p", { class: "text-muted small" }, "A page that is identical to one already on the job is left out of scope so it is read once. Detectors refer to a sheet by its number, so keep the numbers right."),
+    h("p", { class: "text-muted small" }, "A page is included in the takeoff unless it is a duplicate of one already on the job or another discipline (electrical, plumbing, ...): only mechanical sheets are counted. Detectors refer to a sheet by its number, so keep the numbers right."),
+    summary ? h("div", { class: "alert alert-secondary py-1 px-2 small", dataset: { scopeSummary: "" } }, summary, " Tick Include to bring a page back.") : null,
     sheets.length ? h("div", { class: "table-responsive" }, h("table", { class: "table table-sm align-middle" },
-      h("thead", {}, h("tr", {}, ["Page", "Sheet number", "Title", "Kind", "In scope", "", ""].map((t) => h("th", {}, t)))), h("tbody", {}, rows)))
+      h("thead", {}, h("tr", {}, ["Page", "Sheet number", "Title", "Kind", "Include in takeoff", "", ""].map((t) => h("th", {}, t)))), h("tbody", {}, rows)))
       : h("p", { class: "text-muted" }, "Upload a drawing and its pages are recorded here."));
 }

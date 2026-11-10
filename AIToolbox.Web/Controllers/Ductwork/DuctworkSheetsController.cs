@@ -151,7 +151,7 @@ public sealed class DuctworkSheetsController(JobRepository jobs, EditLockService
     private static object SheetOf(SheetRecord s) => new
     {
         sheetId = s.PublicId, fileId = s.SourceFilePublicId, pageNo = s.PageNo, sheetNumber = s.SheetNumber, title = s.Title, discipline = s.Discipline, kind = s.Kind,
-        widthPts = s.WidthPts, heightPts = s.HeightPts, rotation = s.Rotation, hasTextLayer = s.HasTextLayer, inScope = s.InScope, contentHash = s.ContentHash,
+        widthPts = s.WidthPts, heightPts = s.HeightPts, rotation = s.Rotation, hasTextLayer = s.HasTextLayer, inScope = s.InScope, outOfScopeReason = SheetScope.OutOfScopeReason(s), contentHash = s.ContentHash,
         duplicateOf = s.DuplicateOfPublicId, views = s.Views.Select(ViewOf), regions = s.Regions.Select(RegionOf)
     };
 

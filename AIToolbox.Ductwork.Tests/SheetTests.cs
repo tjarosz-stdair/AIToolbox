@@ -181,6 +181,28 @@ public sealed class SheetTests(SqlFixture db) : IClassFixture<SqlFixture>, IDisp
     }
 
     [Fact]
+    public async Task An_out_of_scope_sheet_says_why_a_duplicate_another_discipline_or_a_person()
+    {
+        var s = await JobWithFileAsync(1);
+        var second = await UploadAsync(s.Job.JobId, s.Token, 2);
+        var h = Hash("unit plan");
+
+        var first = await Sheets.RegisterAsync(s.Job.JobId, s.File.PublicId,
+            [Page(1, h), Page(2, Hash("e")) with { Discipline = "Electrical" }, Page(3, Hash("m")) with { Discipline = "Mechanical" }], s.Token, Ctx(Editor));
+        var dup = (await Sheets.RegisterAsync(s.Job.JobId, second.PublicId, [Page(1, h)], s.Token, Ctx(Editor)))[0];
+
+        Assert.Null(SheetScope.OutOfScopeReason(first[0]));                                     // in scope: nothing to explain
+        Assert.Equal("Not mechanical (Electrical)", SheetScope.OutOfScopeReason(first[1]));
+        Assert.Equal(SheetScope.DuplicateReason, SheetScope.OutOfScopeReason(dup));
+
+        // A mechanical sheet a person switched off is the only one left out "by a person"; the same sheet in scope again explains nothing.
+        var off = await Sheets.UpdateSheetAsync(first[2].SheetId, new SheetEdit { InScope = false }, s.Token, Ctx(Editor));
+        Assert.Equal(SheetScope.ByPersonReason, SheetScope.OutOfScopeReason(off));
+        var back = await Sheets.UpdateSheetAsync(dup.SheetId, new SheetEdit { InScope = true }, s.Token, Ctx(Editor));
+        Assert.Null(SheetScope.OutOfScopeReason(back));                                         // brought back, so no reason even though it is a duplicate
+    }
+
+    [Fact]
     public async Task The_same_content_in_two_jobs_is_not_a_duplicate()
     {
         var a = await JobWithFileAsync(1);

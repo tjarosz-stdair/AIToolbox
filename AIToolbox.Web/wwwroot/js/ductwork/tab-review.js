@@ -8,26 +8,32 @@ import { openPdf } from "./pdfpages.js";
 import * as model from "./model.js";
 import * as geo from "./geometry.js";
 import { truncationNotice } from "./paging.js";
+import { reviewSheets, outOfScopeReason } from "./sheet-scope.js";
+import { editSheetDialog } from "./sheet-edit.js";
 
 const UNITS = ["EA", "LF", "SF"];
 
 export async function render(container, ctx) {
   const [sheetsAll, entities, types] = await Promise.all([ctx.sheets(true), ctx.entities(true), ctx.buildingTypes(true)]);
-  const sheets = sheetsAll.filter((s) => s.inScope).sort((a, b) => (a.fileId === b.fileId ? a.pageNo - b.pageNo : String(a.fileId).localeCompare(b.fileId)));
+  // A sheet that was left out of the takeoff is not offered here, unless a person asked to see it or opened it by name (from the Drawings tab).
+  const route = (location.hash.match(/^#\/review\/([^/]+)(?:\/calibrate\/([^/]+))?/) || []);
+  const showOutOfScope = sheetsAll.some((s) => s.sheetId === route[1] && !s.inScope);
+  const sheets = reviewSheets(sheetsAll, showOutOfScope);
 
   const st = {
-    ctx, sheets, allSheets: sheetsAll, entities, types,
+    ctx, sheets, allSheets: sheetsAll, entities, types, showOutOfScope,
     sheetId: null, selectedId: null, selection: new Set(), expanded: new Set(),
     filter: { statuses: new Set(), dispositions: new Set(), minConfidence: null, text: "", showRejected: false, thisSheetOnly: true },
     advance: true, tool: "select", calibrateViewId: null, viewer: null
   };
 
-  const route = (location.hash.match(/^#\/review\/([^/]+)(?:\/calibrate\/([^/]+))?/) || []);
   st.sheetId = sheets.find((s) => s.sheetId === route[1])?.sheetId || sheets.find((s) => model.entitiesForSheet(entities, s).length)?.sheetId || sheets[0]?.sheetId || null;
   st.calibrateViewId = route[2] || null;
 
   if (!sheets.length) {
-    container.append(h("div", { class: "dw-card" }, h("h2", {}, "Nothing to review yet"), h("p", { class: "text-muted" }, "Upload drawings and run detection first. Sheets that are in scope appear here.")));
+    container.append(h("div", { class: "dw-card" }, h("h2", {}, "Nothing to review yet"), h("p", { class: "text-muted" }, sheetsAll.length
+      ? `${sheetsAll.length} page${sheetsAll.length === 1 ? " is" : "s are"} on this job, but none is included in the takeoff. Include a page on the Drawings tab and it appears here.`
+      : "Upload drawings and run detection first. Sheets that are in scope appear here.")));
     return {};
   }
 
@@ -259,7 +265,7 @@ export async function render(container, ctx) {
     ctx.invalidate("sheets");
     const fresh = await ctx.sheets(true);
     st.allSheets = fresh;
-    st.sheets = fresh.filter((s) => s.inScope).sort((a, b) => (a.fileId === b.fileId ? a.pageNo - b.pageNo : String(a.fileId).localeCompare(b.fileId)));
+    st.sheets = reviewSheets(fresh, st.showOutOfScope);
     return st.sheets.find((s) => s.sheetId === sheet.sheetId)?.views[0] || null;
   };
 
@@ -333,13 +339,38 @@ export async function render(container, ctx) {
   const refreshSheets = async () => {
     const fresh = await ctx.sheets(true);
     st.allSheets = fresh;
-    st.sheets = fresh.filter((s) => s.inScope).sort((a, b) => (a.fileId === b.fileId ? a.pageNo - b.pageNo : String(a.fileId).localeCompare(b.fileId)));
+    st.sheets = reviewSheets(fresh, st.showOutOfScope);
     paintTop();
     paintViewerItems();
     paintPanel();
   };
 
   const setTool = (tool) => { st.tool = tool; st.viewer.setTool(tool); paintTop(); };
+
+  const toggleLeftOut = () => {
+    st.showOutOfScope = !st.showOutOfScope;
+    st.sheets = reviewSheets(st.allSheets, st.showOutOfScope);
+    // Hiding them while looking at one moves to the nearest sheet that is still offered.
+    if (!st.sheets.some((s) => s.sheetId === st.sheetId)) showSheet(st.sheets[0]?.sheetId ?? null, { keepSelection: false });
+    else paintTop();
+    paintSheetPanelIfIdle();
+  };
+
+  const editSheet = (sheet) => editSheetDialog(ctx, sheet, {
+    onSaved: async (updated) => {
+      await refreshSheets();
+      // Turning the sheet off while it is the one on screen would otherwise leave Review showing a page it no longer lists.
+      if (updated && updated.inScope === false && !st.showOutOfScope) {
+        st.sheets = reviewSheets(st.allSheets, false);
+        if (!st.sheets.some((s) => s.sheetId === st.sheetId)) {
+          toast(`${sheet.sheetNumber || `Page ${sheet.pageNo}`} is now left out of the takeoff. Use "Left-out pages" to see it again.`, "info", 6000);
+          showSheet(st.sheets[0]?.sheetId ?? null, { keepSelection: false });
+        }
+      }
+    }
+  });
+
+  const paintSheetPanelIfIdle = () => { if (!st.selectedId) paintPanel(); };
 
   // ---- painting
 
@@ -366,13 +397,19 @@ export async function render(container, ctx) {
     const idx = st.sheets.findIndex((s) => s.sheetId === st.sheetId);
     const count = (s) => model.entitiesForSheet(st.entities, s).filter((e) => e.reviewStatus !== "Rejected").length;
     const todo = (s) => model.entitiesForSheet(st.entities, s).filter((e) => e.reviewStatus === "Proposed").length;
-    const sheetSel = select(st.sheets.map((s) => [s.sheetId, `${s.sheetNumber || `Page ${s.pageNo}`}${s.title ? " – " + s.title : ""}  (${count(s)} items, ${todo(s)} to review)`]), st.sheetId, { "aria-label": "Sheet" });
+    const leftOut = st.allSheets.filter((s) => !s.inScope).length;
+    const sheetSel = select(st.sheets.map((s) => [s.sheetId, `${s.inScope ? "" : "(left out) "}${s.sheetNumber || `Page ${s.pageNo}`}${s.title ? " – " + s.title : ""}  (${count(s)} items, ${todo(s)} to review)`]), st.sheetId, { "aria-label": "Sheet" });
     sheetSel.addEventListener("change", () => showSheet(sheetSel.value, { keepSelection: false }));
     const tool = (id, text, title) => h("button", { class: `btn btn-sm ${st.tool === id ? "btn-primary" : "btn-outline-secondary"}`, type: "button", title, disabled: id !== "select" && !ctx.canChange, onclick: () => setTool(st.tool === id ? "select" : id) }, text);
     els.top.append(
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: idx <= 0, title: "Previous sheet", onclick: () => showSheet(st.sheets[idx - 1].sheetId, { keepSelection: false }) }, "‹"),
       sheetSel,
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: idx < 0 || idx >= st.sheets.length - 1, title: "Next sheet", onclick: () => showSheet(st.sheets[idx + 1].sheetId, { keepSelection: false }) }, "›"),
+      leftOut ? h("button", {
+        class: `btn btn-sm ${st.showOutOfScope ? "btn-outline-primary" : "btn-outline-secondary"}`, type: "button", "aria-pressed": st.showOutOfScope, dataset: { showLeftOut: "" },
+        title: "Pages left out of the takeoff are normally hidden here. Show them to look at one or to include it again.", onclick: toggleLeftOut
+      }, `Left-out pages (${leftOut})`) : null,
+      sheet ? h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", title: "Change this sheet's number, title, kind or whether it is counted", dataset: { editSheet: "" }, onclick: () => editSheet(sheet) }, "Edit sheet…") : null,
       h("span", { class: "dw-sep" }),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", title: "Fit page (F)", onclick: () => st.viewer.fit() }, "Fit"),
       h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", onclick: () => st.viewer.zoomBy(1.25), "aria-label": "Zoom in" }, "+"),
@@ -524,7 +561,10 @@ export async function render(container, ctx) {
     if (!sheet) return wrap;
     const items = model.entitiesForSheet(st.entities, sheet);
     const c = model.counts(items);
+    const why = outOfScopeReason(sheet);
     wrap.append(h("h2", {}, sheet.sheetNumber || `Page ${sheet.pageNo}`), h("div", { class: "text-muted small" }, sheet.title || ""),
+      why ? h("div", { class: "alert alert-secondary py-1 px-2 small mt-2", dataset: { leftOut: "" } }, `Left out of the takeoff: ${why}. Its items are not counted. Use Edit sheet to include it.`) : null,
+      h("button", { class: "btn btn-outline-secondary btn-sm mt-1", type: "button", onclick: () => editSheet(sheet) }, "Edit sheet…"),
       h("p", { class: "mt-2 mb-1" }, `${c.total} items: ${c.Proposed} to review, ${c.Verified} verified, ${c.Manual} added, ${c.Rejected} rejected.`),
       !sheet.hasTextLayer ? h("p", { class: "text-warning small" }, "This page has no live text, so a detector cannot read its labels directly.") : null,
       h("h3", { class: "dw-h3" }, "Views"),
