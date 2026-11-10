@@ -368,6 +368,7 @@ export async function render(container, ctx) {
     }), { ok: "Added." });
     if (!created) return;
     setEntities([...st.entities, created]);
+    paintAll();   // draws the new item on the sheet straight away
     setTool("select");
     selectItem(created.publicId);
   };
@@ -418,6 +419,7 @@ export async function render(container, ctx) {
     }), { ok: "Run added." });
     if (!created) { st.viewer.resumeTrace(points); return; }
     setEntities([...st.entities, created]);
+    paintAll();   // draws the new item on the sheet straight away
     setTool("select");
     selectItem(created.publicId);
   };

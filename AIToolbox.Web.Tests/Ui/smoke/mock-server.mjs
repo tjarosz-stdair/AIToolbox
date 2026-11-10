@@ -324,7 +324,7 @@ export function startServer(state = createState()) {
       const b = bodyJson();
       if (b.path) Object.assign(b, runFields(b.path, b.viewId));
       const e = { entityId: state.nextEntity, publicId: `e${state.nextEntity++}`, jobId: 1, buildingTypeId: b.buildingTypeId, type: b.type, size: b.size, tag: b.tag, quantity: b.quantity, unit: b.unit, method: "Manual", family: null, confidence: 1,
-        reviewStatus: "Manual", disposition: "Included", resolutionSource: "UserAdded", isStale: false, sheetViewRef: null, box: { x0: b.box[0], y0: b.box[1], x1: b.box[2], y1: b.box[3] }, path: b.path || null, jobProductId: b.jobProductId ?? null, evidence: b.evidence, revision: 1, viewId: b.viewId, sheetId: "s1" };
+        reviewStatus: "Manual", disposition: "Included", resolutionSource: "UserAdded", isStale: false, sheetViewRef: null, box: { x0: b.box[0], y0: b.box[1], x1: b.box[2], y1: b.box[3] }, path: b.path || null, jobProductId: b.jobProductId ?? null, evidence: b.evidence, revision: 1, viewId: b.viewId, sheetId: (state.sheets.find((x) => x.views.some((v) => v.viewId === b.viewId)) || { sheetId: "s1" }).sheetId };
       state.entities.push(e);
       return json(res, 201, e);
     }
