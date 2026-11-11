@@ -84,7 +84,7 @@ function line(l) {
     h("td", {}, l.size || ""), h("td", {}, l.tag || ""),
     h("td", { class: "text-end" }, `${fmtQty(l.quantityPerBuilding)} ${l.unit}`),
     h("td", { class: "text-end" }, l.multiplier != null ? `× ${l.multiplier}` : ""),
-    h("td", { class: "text-end" }, counted ? h("strong", {}, `${fmtQty(l.extendedQuantity)} ${l.unit}`) : h("span", { class: "text-muted" }, "TBD")),
+    h("td", { class: "text-end" }, counted ? boldNumber(`${fmtQty(l.extendedQuantity)} ${l.unit}`) : h("span", { class: "text-muted" }, "TBD")),
     h("td", {}, [note ? badge(note, l.state === "NotCounted" ? "secondary" : "warning") : null, l.proposedCount ? badge(`${l.proposedCount} unverified`, "warning") : null, l.staleCount ? badge("recheck", "danger") : null,
       l.disposition !== "Included" ? badge(titleCase(l.disposition), "light") : null]));
 }
@@ -134,12 +134,12 @@ function totals(ctx, sheet, products, repaint) {
 
     const main = h("tr", { dataset: { totalLine: t.lineKey, ...(scope ? { area: scope } : {}) } },
       h("td", { class: indent ? "dw-indent" : "" }, t.type), h("td", {}, t.size || ""), h("td", {}, t.tag || ""),
-      h("td", { class: "text-end" }, t.isComplete ? h("strong", {}, `${fmtQty(t.total)} ${t.unit}`) : h("span", {}, h("span", { class: "text-muted" }, `TBD (at least ${fmtQty(t.knownPart)} ${t.unit})`))),
+      h("td", { class: "text-end" }, t.isComplete ? boldNumber(`${fmtQty(t.total)} ${t.unit}`) : h("span", {}, h("span", { class: "text-muted" }, `TBD (at least ${fmtQty(t.knownPart)} ${t.unit})`))),
       h("td", {}, h("div", { class: "d-flex align-items-center gap-1" }, wasteBox, "%")),
       h("td", { class: "text-end" }, allowanceText(t) || h("span", { class: "text-muted" }, "")),
       h("td", {}, productBox),
-      h("td", { class: "text-end", dataset: { subtotal: "" } }, t.productName ? (t.packs == null ? h("span", { class: "text-muted" }, "TBD") : h("strong", {}, subtotalText(t))) : "", t.productName && t.packQuantity && packSizeText(t) ? h("div", { class: "small text-muted" }, packSizeText(t)) : null),
-      h("td", { class: "text-end", dataset: { packLength: "" } }, t.productName && t.packs == null ? h("span", { class: "text-muted" }, "TBD") : h("strong", {}, packLengthText(t))),
+      h("td", { class: "text-end", dataset: { subtotal: "" } }, t.productName ? (t.packs == null ? h("span", { class: "text-muted" }, "TBD") : boldNumber(subtotalText(t))) : "", t.productName && t.packQuantity && packSizeText(t) ? h("div", { class: "small text-muted" }, packSizeText(t)) : null),
+      h("td", { class: "text-end", dataset: { packLength: "" } }, t.productName && t.packs == null ? h("span", { class: "text-muted" }, "TBD") : boldNumber(packLengthText(t))),
       h("td", { class: "small" }, t.pendingBuildingTypes?.length ? `Multiplier for ${t.pendingBuildingTypes.join(", ")}` : t.proposedCount ? `${t.proposedCount} unverified` : "",
         t.unacknowledgedFlags ? h("div", {}, h("span", { class: "dw-flag dw-flag-leftover" }, "▲"), ` ${t.unacknowledgedFlags} to look at`) : null));
     if (!t.runs?.length) return [main];
@@ -174,6 +174,12 @@ function totals(ctx, sheet, products, repaint) {
     h("div", { class: "table-responsive" }, h("table", { class: "table table-sm dw-counttable align-middle" },
       h("thead", {}, h("tr", {}, ["Item", "Size", "Tag", "Total", "Waste", "With allowance", "Product", "Subtotal", "Extended total", "Holding it up"].map((t, i) => h("th", { class: i === 3 || i === 5 || i === 7 || i === 8 ? "text-end" : "" }, t)))),
       h("tbody", {}, rows))));
+}
+
+/** A quantity with its unit of measure: the number in bold, the unit (and anything after it) in the normal weight. */
+function boldNumber(text) {
+  const at = text.indexOf(" ");
+  return at < 0 ? h("strong", {}, text) : [h("strong", {}, text.slice(0, at)), text.slice(at)];
 }
 
 /** One run in a line's list: its length, its packs (editable), what is left over, and its flag with a way to accept it. */
