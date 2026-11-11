@@ -119,6 +119,16 @@ try {
     if (unexpected.length) throw new Error(`The page reported errors: ${unexpected.join(" | ")}`);
   });
 
+  await step("eight files dropped at once are all taken: a few are sent at a time, the rest wait their turn, and nothing is flagged", async () => {
+    await s.eval("location.hash = '#/overview'");
+    await tab("drawings", "Drop PDF drawings here");
+    await s.eval(`(() => { const dt = new DataTransfer(); for (let n = 1; n <= 8; n++) dt.items.add(new File([new TextEncoder().encode('%PDF-1.4 ' + 'y'.repeat(200 + n))], 'batch-' + n + '.pdf')); const i = document.querySelector('.dw-drop input[type=file]'); i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await s.waitFor("document.body.innerText.includes('Waiting for the other files')", 5000, "the files beyond the first few to wait their turn");
+    await s.waitFor("document.querySelectorAll('.dw-uploadrow').length === 0", 25000, "all eight rows to finish and clear");
+    if (await s.eval("document.body.innerText.includes('uploads in progress')")) throw new Error("Dropping eight files showed the open-uploads limit to the person.");
+    if (await s.eval("!!document.querySelector('.dw-uploadrow .text-danger')")) throw new Error("A file in a batch was flagged as failed.");
+  });
+
   await step("a stored file with no sheets is read by a worker, not guessed at in the browser", async () => {
     await fetch(`${base}/__seed-unread-file`, { method: "POST" });
     await s.eval("location.hash = '#/overview'");

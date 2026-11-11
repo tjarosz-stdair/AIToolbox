@@ -411,6 +411,9 @@ export function startServer(state = createState()) {
       u.stalled = false; u.idle = 0; return json(res, 200, { uploadId: u.id, fileName: u.name, totalBytes: u.total, receivedBytes: u.received, status: "Open", chunkBytes: u.chunk });
     }
     if (method === "POST" && route === "/jobs/1/uploads") {
+      // Like the real server: a job takes only a few open uploads at once.
+      const openNow = [...state.uploads.values()].filter((x) => x.open !== false && !x.done).length;
+      if (openNow >= 5) return err(res, 422, "rule", `This job already has ${openNow} uploads in progress. Let them finish, or cancel one on the Drawings tab.`);
       const b = bodyJson(); const id = `u${state.uploads.size + 1}`; const u = { id, total: b.totalBytes, received: 0, chunk: 4096, name: b.fileName, sha: b.sha256, bytes: [] };
       state.uploads.set(id, u); return json(res, 201, { uploadId: id, fileName: b.fileName, totalBytes: b.totalBytes, receivedBytes: 0, status: "Open", chunkBytes: u.chunk });
     }

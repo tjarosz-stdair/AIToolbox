@@ -51,6 +51,21 @@ function dropZone(ctx, uploads, refresh, live) {
 }
 
 /**
+ * How many files this page sends at once. The server allows a job only a few open uploads (5), so a long list of files is sent a few at a time and the rest wait
+ * in line, each with a row that says so. Kept under the server's limit so a person's other open uploads still leave room.
+ */
+const SEND_AT_ONCE = 3;
+const sending = { running: 0, waiting: [] };
+function takeSlot() {
+  if (sending.running < SEND_AT_ONCE) { sending.running++; return Promise.resolve(); }
+  return new Promise((go) => sending.waiting.push(go));
+}
+function giveSlot() {
+  const next = sending.waiting.shift();
+  if (next) next(); else sending.running--;   // the slot passes straight to the next file in line
+}
+
+/**
  * Sends one file. When it fails, the row says why and offers Retry (which carries on the same upload from where the server has it, or starts it if it never
  * started) and Discard (which cancels it on the server so it stops holding one of the job's upload slots). A failed upload is never just left on screen.
  */
@@ -64,6 +79,9 @@ async function startUpload(ctx, file, host, refresh, live, resumeUploadId = null
   const row = h("div", { class: "dw-uploadrow" }, h("div", { class: "dw-uploadname" }, h("strong", {}, file.name), h("span", { class: "text-muted small" }, fmtBytes(file.size))),
     h("div", { class: "progress flex-grow-1" }, bar), status, actions);
   host.append(row);
+  // In line behind the files being sent; a file already started (a resume) is not held back.
+  let held = false;
+  if (!resumeUploadId) { status.textContent = "Waiting for the other files…"; await takeSlot(); held = true; }
 
   const upload = new Upload({
     api: ctx.api, jobId: ctx.jobId, file, resumeUploadId,
@@ -116,7 +134,7 @@ async function startUpload(ctx, file, host, refresh, live, resumeUploadId = null
     }
   };
 
-  await attempt();
+  try { await attempt(); } finally { if (held) giveSlot(); }
 }
 
 /**
