@@ -6,11 +6,23 @@ export function flagKind(run) {
   return run.flag === "Leftover" ? "leftover" : run.flag === "Short" ? "short" : "";
 }
 
-/** What the flag says, in plain words. */
-export function flagText(run) {
+/** What the flag says, in plain words. `unit` (for example "LF") goes after the lengths when given. */
+export function flagText(run, unit = "") {
   if (run.flag === "Short") return `Short: ${run.packs} pack${run.packs === 1 ? "" : "s"} (${fmt(run.supplied)}) do not cover ${fmt(run.required)}`;
-  if (run.flag === "Leftover") return `${fmt(run.leftoverPercent, 1)}% of what is bought would be left over`;
+  if (run.flag === "Leftover") return overageText(run, unit);
   return "";
+}
+
+/** What is left of the packs bought for a run, as a length and as a share of the pack total: "Overage: 9.42 LF (18.5% of pack total)". */
+export function overageText(run, unit = "") {
+  return `Overage: ${fmt(run.leftover)}${unit ? " " + unit : ""} (${fmt(run.leftoverPercent, 1)}% of pack total)`;
+}
+
+/** The length of pack bought for a line: packs times the pack size ("TBD" while the packs are to be determined, "" with no product). */
+export function packLengthText(t) {
+  if (!t.productName) return "";
+  if (t.packs == null) return "TBD";
+  return `${fmt(t.packs * (t.packQuantity ?? 0))} ${t.packUnit ?? ""}`.trim();
 }
 
 /** The colour of a flag: orange or red while nobody has looked at it, grey once a person has accepted it. */
@@ -57,9 +69,9 @@ export function packsText(t) {
 
 /** The rows of the totals in the CSV, with the allowance and packs beside the count. */
 export function totalsCsvRows(sheet, totals = sheet.totals) {
-  const rows = [["Item", "Size", "Tag", "Unit", "Total", "Complete", "Waste %", "Total with allowance (estimate)", "Product", "Packs (estimate)"]];
+  const rows = [["Item", "Size", "Tag", "Unit", "Total", "Complete", "Waste %", "Total with allowance (estimate)", "Product", "Packs (estimate)", "Total pack length (estimate)"]];
   for (const t of totals || [])
-    rows.push([t.type, t.size ?? "", t.tag ?? "", t.unit, t.isComplete ? t.total : "TBD", t.isComplete ? "yes" : "no", t.wastePercent || "", t.wastePercent ? (t.countedWithAllowance ?? "TBD") : "", t.productName ?? "", t.productName ? (t.packs ?? "TBD") : ""]);
+    rows.push([t.type, t.size ?? "", t.tag ?? "", t.unit, t.isComplete ? t.total : "TBD", t.isComplete ? "yes" : "no", t.wastePercent || "", t.wastePercent ? (t.countedWithAllowance ?? "TBD") : "", t.productName ?? "", t.productName ? (t.packs ?? "TBD") : "", packLengthText(t)]);
   return rows;
 }
 
@@ -86,7 +98,7 @@ export function flaggedRunRows(sheet) {
   const rows = [];
   for (const t of sheet.totals || [])
     for (const r of t.runs || [])
-      if (flagKind(r)) rows.push([t.type, t.size ?? "", r.buildingType, r.length, r.packs, r.packsTotal ?? "TBD", flagText(r), r.acknowledged ? "Accepted" : "Needs a look"]);
+      if (flagKind(r)) rows.push([t.type, t.size ?? "", r.buildingType, r.length, r.packs, r.packsTotal ?? "TBD", flagText(r, t.unit),r.acknowledged ? "Accepted" : "Needs a look"]);
   return rows;
 }
 

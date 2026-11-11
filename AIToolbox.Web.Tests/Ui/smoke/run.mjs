@@ -459,8 +459,12 @@ try {
     await s.waitFor("!!document.querySelector('[data-runs]')", 5000, "the runs list");
     await s.waitFor("document.querySelector('[data-unseen-flags]')?.innerText.includes('1 run with a pack flag nobody has looked at')", 5000, "the unlooked-at flag message");
     await s.eval("document.querySelector('[data-runs] summary').click()");
-    await s.waitFor("document.querySelector('[data-run]')?.innerText.includes('left over')", 5000, "the run row with its flag");
+    await s.waitFor("document.querySelector('[data-run]')?.innerText.includes('Overage:')", 5000, "the run row with its flag and overage");
     if ((await s.eval("document.querySelector('[data-run]').dataset.flag")) !== "leftover") throw new Error("A run bought in bags with most of the last one left over was not flagged orange.");
+    // The pack length is shown beside the pack count, for the line and for the run, as a whole number of bags times the bag size.
+    const lineLen = await s.eval("document.querySelector('[data-runs]').closest('tr').previousElementSibling.querySelector('[data-pack-length]')?.innerText.trim()");
+    const runLen = await s.eval("document.querySelector('[data-run-pack-length]')?.innerText.trim()");
+    if (!/^\d+(\.\d+)? LF$/.test(lineLen || "") || lineLen !== runLen) throw new Error(`The line's total pack length (${lineLen}) and the run's (${runLen}) should show the same length of pack in LF.`);
 
     // Accepting turns it grey, stops it being counted as unseen, and keeps it open.
     await s.eval("document.querySelector('[data-flag-action=\"accept\"]').click()");

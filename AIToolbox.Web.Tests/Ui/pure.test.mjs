@@ -866,10 +866,12 @@ test("products: which ones an item can be bought as, how a pack reads, and the f
 
 test("count sheet estimates: flag wording and colour, typed numbers are checked, and the CSV carries the allowance and packs", async () => {
   const m = await import("../../AIToolbox.Web/wwwroot/js/ductwork/count-model.js");
-  const leftover = { flag: "Leftover", leftoverPercent: 45, packs: 2, supplied: 50, required: 27.5, acknowledged: false };
+  const leftover = { flag: "Leftover", leftoverPercent: 45, leftover: 22.5, packs: 2, supplied: 50, required: 27.5, acknowledged: false };
   const short = { flag: "Short", packs: 1, supplied: 25, required: 27.5, acknowledged: false };
   assert.equal(m.flagKind(leftover), "leftover");
-  assert.equal(m.flagText(leftover), "45% of what is bought would be left over");
+  assert.equal(m.flagText(leftover), "Overage: 22.5 (45% of pack total)");
+  assert.equal(m.flagText(leftover, "LF"), "Overage: 22.5 LF (45% of pack total)");
+  assert.equal(m.overageText({ leftover: 9.42, leftoverPercent: 18.5 }, "LF"), "Overage: 9.42 LF (18.5% of pack total)");
   assert.equal(m.flagText(short), "Short: 1 pack (25) do not cover 27.5");
   assert.equal(m.flagText({ flag: "Short", packs: 2, supplied: 50, required: 60 }), "Short: 2 packs (50) do not cover 60");
   assert.equal(m.flagText({ flag: "None" }), "");
@@ -888,17 +890,20 @@ test("count sheet estimates: flag wording and colour, typed numbers are checked,
   assert.match(m.parsePacks("2.5").error, /whole number/);
   assert.match(m.parsePacks("-1").error, /between 0 and 100,000/);
 
-  const t = { type: "Flex duct", size: "7in", unit: "LF", total: 128, isComplete: true, wastePercent: 10, countedWithAllowance: 140.8, productName: "7in 25 ft bag", packs: 6, runs: [{ ...leftover, buildingType: "Type 4", length: 27.5, packsTotal: 2 }] };
+  const t = { type: "Flex duct", size: "7in", unit: "LF", total: 128, isComplete: true, wastePercent: 10, countedWithAllowance: 140.8, productName: "7in 25 ft bag", packs: 6, packQuantity: 25, packUnit: "LF", runs: [{ ...leftover, buildingType: "Type 4", length: 27.5, packsTotal: 2 }] };
   assert.equal(m.allowanceText(t), "140.8 LF");
   assert.equal(m.allowanceText({ ...t, wastePercent: 0 }), "");
   assert.equal(m.allowanceText({ ...t, countedWithAllowance: null }), "TBD");
+  assert.equal(m.packLengthText(t), "150 LF");
+  assert.equal(m.packLengthText({ ...t, packs: null }), "TBD");
+  assert.equal(m.packLengthText({ ...t, productName: null }), "");
   assert.equal(m.packsText(t), "6");
   assert.equal(m.packsText({ ...t, packs: null }), "TBD");
   assert.equal(m.packsText({ ...t, productName: null }), "");
   const rows = m.totalsCsvRows({ totals: [t] });
-  assert.deepEqual(rows[0].slice(-4), ["Waste %", "Total with allowance (estimate)", "Product", "Packs (estimate)"]);
-  assert.deepEqual(rows[1].slice(-4), [10, 140.8, "7in 25 ft bag", 6]);
-  assert.deepEqual(m.flaggedRunRows({ totals: [t] }), [["Flex duct", "7in", "Type 4", 27.5, 2, 2, "45% of what is bought would be left over", "Needs a look"]]);
+  assert.deepEqual(rows[0].slice(-5), ["Waste %", "Total with allowance (estimate)", "Product", "Packs (estimate)", "Total pack length (estimate)"]);
+  assert.deepEqual(rows[1].slice(-5), [10, 140.8, "7in 25 ft bag", 6, "150 LF"]);
+  assert.deepEqual(m.flaggedRunRows({ totals: [t] }), [["Flex duct", "7in", "Type 4", 27.5, 2, 2, "Overage: 22.5 LF (45% of pack total)", "Needs a look"]]);
 });
 
 // ------------------------------------------------------------------ run layers
