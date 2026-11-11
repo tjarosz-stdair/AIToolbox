@@ -82,7 +82,7 @@ function line(l) {
   return h("tr", { class: l.state === "NotCounted" ? "text-muted" : "" },
     h("td", {}, l.type, l.category ? h("span", { class: "text-muted small ms-1" }, l.category) : null, l.manufacturer || l.model ? h("div", { class: "small text-muted" }, [l.manufacturer, l.model].filter(Boolean).join(" ")) : null),
     h("td", {}, l.size || ""), h("td", {}, l.tag || ""),
-    h("td", { class: "text-end" }, `${fmtQty(l.quantityPerBuilding)} ${l.unit}`),
+    h("td", { class: "text-end" }, boldNumber(`${fmtQty(l.quantityPerBuilding)} ${l.unit}`)),
     h("td", { class: "text-end" }, l.multiplier != null ? `× ${l.multiplier}` : ""),
     h("td", { class: "text-end" }, counted ? boldNumber(`${fmtQty(l.extendedQuantity)} ${l.unit}`) : h("span", { class: "text-muted" }, "TBD")),
     h("td", {}, [note ? badge(note, l.state === "NotCounted" ? "secondary" : "warning") : null, l.proposedCount ? badge(`${l.proposedCount} unverified`, "warning") : null, l.staleCount ? badge("recheck", "danger") : null,
