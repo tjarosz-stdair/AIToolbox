@@ -25,10 +25,12 @@ public sealed class DuctworkProductsController(JobRepository jobs, EditLockServi
     {
         var audit = Audit();
         var token = await locks.ResolveTokenAsync(jobId, FencingToken(), audit, ct);
+        var unit = DuctworkParse.OptionalEnum<QuantityUnit>(request.PackUnit, "pack unit") ?? QuantityUnit.EA;
         var created = await products.CreateAsync(jobId, new NewJobProduct
         {
-            Name = request.Name ?? "", ItemCode = request.ItemCode, Description = request.Description, PackQuantity = request.PackQuantity ?? 0,
-            PackUnit = DuctworkParse.OptionalEnum<QuantityUnit>(request.PackUnit, "pack unit") ?? QuantityUnit.EA
+            // No pack size on an each product means it is bought one at a time.
+            Name = request.Name ?? "", ItemCode = request.ItemCode, Description = request.Description, PackQuantity = request.PackQuantity ?? (unit == QuantityUnit.EA ? 1m : 0m),
+            PackUnit = unit
         }, token, audit, ct);
         return Json(created, 201);
     }

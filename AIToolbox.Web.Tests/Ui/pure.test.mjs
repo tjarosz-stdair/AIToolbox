@@ -858,6 +858,10 @@ test("products: which ones an item can be bought as, how a pack reads, and the f
   assert.equal(productOptions(all, "LF", null, { allowNew: false }).some(([v]) => v === NEW_PRODUCT), false);
 
   assert.equal(productForm({ name: "  ", packQuantity: 5, packUnit: "EA" }).error, "A product needs a name.");
+  // An each product needs no pack size: blank means one at a time. Any other unit still needs one.
+  assert.deepEqual(productForm({ name: "Grille", packQuantity: "", packUnit: "EA" }).body.packQuantity, 1);
+  assert.equal(productForm({ name: "Duct", packQuantity: "", packUnit: "LF" }).error, "A pack must hold more than zero.");
+  assert.equal(productForm({ name: "x", packQuantity: "0", packUnit: "EA" }).error, "A pack must hold more than zero.");   // an explicit zero is still wrong
   assert.equal(productForm({ name: "x", packQuantity: 0, packUnit: "EA" }).error, "A pack must hold more than zero.");
   assert.equal(productForm({ name: "x", packQuantity: "abc", packUnit: "EA" }).error, "A pack must hold more than zero.");
   assert.equal(productForm({ name: "x", packQuantity: 5, packUnit: "yards" }).error, "Choose what the pack is measured in.");
@@ -894,6 +898,10 @@ test("count sheet estimates: flag wording and colour, typed numbers are checked,
   assert.equal(m.allowanceText(t), "140.8 LF");
   assert.equal(m.allowanceText({ ...t, wastePercent: 0 }), "");
   assert.equal(m.allowanceText({ ...t, countedWithAllowance: null }), "TBD");
+  assert.equal(m.packSizeText(t), "25 LF/pack");
+  assert.equal(m.packSizeText({ packUnit: "EA", packQuantity: 1 }), "EA");                       // bought one at a time: no pack to describe
+  assert.equal(m.packSizeText({ packUnit: "EA", packQuantity: 12 }), "12 EA/pack");
+  assert.equal(m.packLengthText({ productName: "Grille", packs: 7, packQuantity: 1, packUnit: "EA" }), "7 EA");
   assert.equal(m.packLengthText(t), "150 LF");
   assert.equal(m.packLengthText({ ...t, packs: null }), "TBD");
   assert.equal(m.packLengthText({ ...t, productName: null }), "");
@@ -901,7 +909,7 @@ test("count sheet estimates: flag wording and colour, typed numbers are checked,
   assert.equal(m.packsText({ ...t, packs: null }), "TBD");
   assert.equal(m.packsText({ ...t, productName: null }), "");
   const rows = m.totalsCsvRows({ totals: [t] });
-  assert.deepEqual(rows[0].slice(-5), ["Waste %", "Total with allowance (estimate)", "Product", "Packs (estimate)", "Total pack length (estimate)"]);
+  assert.deepEqual(rows[0].slice(-5), ["Waste %", "Total with allowance (estimate)", "Product", "Subtotal (estimate)", "Extended total (estimate)"]);
   assert.deepEqual(rows[1].slice(-5), [10, 140.8, "7in 25 ft bag", 6, "150 LF"]);
   assert.deepEqual(m.flaggedRunRows({ totals: [t] }), [["Flex duct", "7in", "Type 4", 27.5, 2, 2, "Overage: 22.5 LF (45% of pack total)", "Needs a look"]]);
 });

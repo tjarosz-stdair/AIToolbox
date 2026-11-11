@@ -22,9 +22,14 @@ public class ProductsApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatab
         Assert.Equal(422, (await RunAsync(() => api().Create(job, new CreateProductRequest("Nothing", null, null, 0, "LF"), default))).Status);                  // an empty pack
         Assert.Equal(400, (await RunAsync(() => api().Create(job, new CreateProductRequest("Odd", null, null, 5, "yards"), default))).Status);                   // not a unit
 
+        // No pack size: an each product is bought one at a time (stored as 1 EA); a length or area product still needs one.
+        var each = await RunAsync(() => api().Create(job, new CreateProductRequest("12x6 sidewall register", null, null, null, "EA"), default));
+        Assert.Equal((201, 1m, "EA"), (each.Status, each["packQuantity"].GetDecimal(), each["packUnit"].GetString()));
+        Assert.Equal(422, (await RunAsync(() => api().Create(job, new CreateProductRequest("Bare duct", null, null, null, "LF"), default))).Status);
+
         // Everyone on the job can read the list; someone who is not on it cannot see it exists.
         var list = await RunAsync(() => _h.ProductsApi(Viewer, NewTab()).List(job, default));
-        Assert.Equal(1, list.Body.GetArrayLength());
+        Assert.Equal(2, list.Body.GetArrayLength());
         Assert.Equal(404, (await RunAsync(() => _h.ProductsApi(Stranger, NewTab()).List(job, default))).Status);
 
         // Only someone holding the edit lock can change it.

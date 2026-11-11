@@ -18,6 +18,12 @@ export function overageText(run, unit = "") {
   return `Overage: ${fmt(run.leftover)}${unit ? " " + unit : ""} (${fmt(run.leftoverPercent, 1)}% of pack total)`;
 }
 
+/** The unit of measure under a line's subtotal: "25 LF/pack", or just "EA" for a product bought one at a time. */
+export function packSizeText(t) {
+  if (t.packUnit === "EA" && Number(t.packQuantity) === 1) return "EA";
+  return `${fmt(t.packQuantity)} ${t.packUnit}/pack`;
+}
+
 /** The length of pack bought for a line: packs times the pack size ("TBD" while the packs are to be determined, "" with no product). */
 export function packLengthText(t) {
   if (!t.productName) return "";
@@ -69,7 +75,7 @@ export function packsText(t) {
 
 /** The rows of the totals in the CSV, with the allowance and packs beside the count. */
 export function totalsCsvRows(sheet, totals = sheet.totals) {
-  const rows = [["Item", "Size", "Tag", "Unit", "Total", "Complete", "Waste %", "Total with allowance (estimate)", "Product", "Packs (estimate)", "Total pack length (estimate)"]];
+  const rows = [["Item", "Size", "Tag", "Unit", "Total", "Complete", "Waste %", "Total with allowance (estimate)", "Product", "Subtotal (estimate)", "Extended total (estimate)"]];
   for (const t of totals || [])
     rows.push([t.type, t.size ?? "", t.tag ?? "", t.unit, t.isComplete ? t.total : "TBD", t.isComplete ? "yes" : "no", t.wastePercent || "", t.wastePercent ? (t.countedWithAllowance ?? "TBD") : "", t.productName ?? "", t.productName ? (t.packs ?? "TBD") : "", packLengthText(t)]);
   return rows;

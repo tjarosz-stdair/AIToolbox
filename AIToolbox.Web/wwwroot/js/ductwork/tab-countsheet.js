@@ -5,7 +5,7 @@
 
 import { h, clear, badge, titleCase, fmtQty, fmtBytes, fmtDate, toCsv, download, toast } from "./util.js";
 import { countSheetBlockers } from "./model.js";
-import { areaCsvRows, areaNoteText, allowanceText, flagKind, flagText, flagTone, flaggedRunRows, overageText, packLengthText, packsText, parsePacks, parseWaste, totalsCsvRows, unacknowledgedFlags } from "./count-model.js";
+import { areaCsvRows, areaNoteText, allowanceText, flagKind, flagText, flagTone, flaggedRunRows, overageText, packLengthText, packSizeText, packsText, parsePacks, parseWaste, totalsCsvRows, unacknowledgedFlags } from "./count-model.js";
 import { chosenProductId, productSelect } from "./products-ui.js";
 import { NEW_PRODUCT } from "./products-model.js";
 
@@ -138,7 +138,7 @@ function totals(ctx, sheet, products, repaint) {
       h("td", {}, h("div", { class: "d-flex align-items-center gap-1" }, wasteBox, "%")),
       h("td", { class: "text-end" }, allowanceText(t) || h("span", { class: "text-muted" }, "")),
       h("td", {}, productBox),
-      h("td", { class: "text-end" }, t.productName ? (t.packs == null ? h("span", { class: "text-muted" }, "TBD") : h("strong", {}, packsText(t))) : "", t.productName && t.packQuantity ? h("div", { class: "small text-muted" }, `${fmtQty(t.packQuantity)} ${t.packUnit}/pack`) : null),
+      h("td", { class: "text-end" }, t.productName ? (t.packs == null ? h("span", { class: "text-muted" }, "TBD") : h("strong", {}, packsText(t))) : "", t.productName && t.packQuantity ? h("div", { class: "small text-muted" }, packSizeText(t)) : null),
       h("td", { class: "text-end", dataset: { packLength: "" } }, t.productName && t.packs == null ? h("span", { class: "text-muted" }, "TBD") : packLengthText(t)),
       h("td", { class: "small" }, t.pendingBuildingTypes?.length ? `Multiplier for ${t.pendingBuildingTypes.join(", ")}` : t.proposedCount ? `${t.proposedCount} unverified` : "",
         t.unacknowledgedFlags ? h("div", {}, h("span", { class: "dw-flag dw-flag-leftover" }, "▲"), ` ${t.unacknowledgedFlags} to look at`) : null));
@@ -172,7 +172,7 @@ function totals(ctx, sheet, products, repaint) {
     (sheet.areaNotes || []).length ? h("ul", { class: "small text-muted", dataset: { areaNotes: "" } }, sheet.areaNotes.map((n) => h("li", {}, areaNoteText(n)))) : null,
     unseen ? h("div", { class: "alert alert-warning py-1 px-2 small", dataset: { unseenFlags: "" } }, h("span", { class: "dw-flag dw-flag-leftover" }, "▲"), ` ${unseen} run${unseen === 1 ? "" : "s"} with a pack flag nobody has looked at.`) : null,
     h("div", { class: "table-responsive" }, h("table", { class: "table table-sm dw-counttable align-middle" },
-      h("thead", {}, h("tr", {}, ["Item", "Size", "Tag", "Total", "Waste", "With allowance", "Product", "Packs", "Total pack length", "Holding it up"].map((t, i) => h("th", { class: i === 3 || i === 5 || i === 7 || i === 8 ? "text-end" : "" }, t)))),
+      h("thead", {}, h("tr", {}, ["Item", "Size", "Tag", "Total", "Waste", "With allowance", "Product", "Subtotal", "Extended total", "Holding it up"].map((t, i) => h("th", { class: i === 3 || i === 5 || i === 7 || i === 8 ? "text-end" : "" }, t)))),
       h("tbody", {}, rows))));
 }
 

@@ -2,7 +2,7 @@
 // Today a product is typed in. When items can be looked up from the ERP the lookup replaces the typing here and nothing that uses a product changes.
 
 import { h, field, select, dialog } from "./util.js";
-import { NEW_PRODUCT, productForm, productOptions } from "./products-model.js";
+import { NEW_PRODUCT, isSoldEach, productForm, productOptions } from "./products-model.js";
 
 /** Adds a product, or edits one. Resolves the saved product, or null if cancelled or refused. `unit` fixes the pack unit for a new product (an item is bought in the unit it is counted in). */
 export async function productDialog(ctx, existing, { unit = null } = {}) {
@@ -10,14 +10,14 @@ export async function productDialog(ctx, existing, { unit = null } = {}) {
     name: h("input", { class: "form-control", value: existing?.name || "", maxlength: 200, placeholder: "For example 7 in flex duct, 25 ft bag" }),
     itemCode: h("input", { class: "form-control", value: existing?.itemCode || "", maxlength: 100, placeholder: "ERP item id or part number (optional)" }),
     description: h("input", { class: "form-control", value: existing?.description || "", maxlength: 400 }),
-    packQuantity: h("input", { class: "form-control", type: "number", min: "0", step: "any", value: existing?.packQuantity ?? "" }),
+    packQuantity: h("input", { class: "form-control", type: "number", min: "0", step: "any", value: existing && !isSoldEach(existing) ? existing.packQuantity : "" }),
     packUnit: select(["EA", "LF", "SF"], existing?.packUnit || unit || "EA", { disabled: Boolean(existing?.itemCount) || (!existing && Boolean(unit)) })
   };
   let parsed = null;
   const result = await dialog({
     title: existing ? "Edit product" : "Add a product",
     body: h("div", { class: "dw-formgrid" }, field("Name", f.name), field("Item code", f.itemCode), field("Description", f.description),
-      field("Pack holds", f.packQuantity, "How much one pack contains: 25 for a 25 ft bag."), field("Measured in", f.packUnit, existing?.itemCount ? "Items use this product, so its unit cannot change." : "EA each, LF linear feet, SF square feet.")),
+      field("Pack holds", f.packQuantity, "How much one pack contains: 25 for a 25 ft bag. Leave blank for an item bought one at a time (EA)."), field("Measured in", f.packUnit, existing?.itemCount ? "Items use this product, so its unit cannot change." : "EA each, LF linear feet, SF square feet.")),
     actions: [{ label: "Cancel" }, {
       label: "Save", kind: "primary",
       validate: () => { const r = productForm({ name: f.name.value, itemCode: f.itemCode.value, description: f.description.value, packQuantity: f.packQuantity.value, packUnit: f.packUnit.value }); parsed = r.body; return r.error || null; }

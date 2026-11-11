@@ -110,6 +110,8 @@ public class PackPlannerTests
         Assert.Equal(6, PackPlanner.PacksFor(128m, 0, 25));
         Assert.Equal(6, PackPlanner.PacksFor(128m, 10, 25));       // 140.8 / 25 = 5.6
         Assert.Equal(8, PackPlanner.PacksFor(160m, 10, 25));       // 176 / 25 = 7.04, and a seventh bag is not enough
+        Assert.Equal(7, PackPlanner.PacksFor(7m, 0, 1));           // sold each: no pack, the count itself
+        Assert.Equal(8, PackPlanner.PacksFor(7m, 10, 1));          // 7.7 rounds up to a whole each
         Assert.Equal(11, PackPlanner.PacksFor(10m, 10, 1));        // ten boots plus a tenth is eleven
         Assert.Equal(0, PackPlanner.PacksFor(0m, 10, 25));
         Assert.Equal(0, PackPlanner.PacksFor(5m, 0, 0));
