@@ -288,7 +288,7 @@ public sealed class SheetTests(SqlFixture db) : IClassFixture<SqlFixture>, IDisp
     }
 
     [Fact]
-    public async Task Only_a_run_can_be_on_a_layer_and_only_one_of_the_same_job()
+    public async Task Any_item_can_be_on_a_layer_but_only_one_of_the_same_job()
     {
         var (s, view) = await JobWithScaledViewAsync(48);
         var (other, _) = await JobWithScaledViewAsync(48);
@@ -296,8 +296,12 @@ public sealed class SheetTests(SqlFixture db) : IClassFixture<SqlFixture>, IDisp
         var box = await Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Boot", Size = "4x10x7", Box = new BoundingBox(0, 0, 10, 10) }, s.Token, Ctx(Editor));
         var mine = await Layers.CreateAsync(s.Job.JobId, "Mine", null, s.Token, Ctx(Editor));
 
-        var notRun = await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.EditAsync(box.EntityId, new EntityEdit { RunLayerId = mine.RunLayerId }, box.Revision, null, s.Token, Ctx(Editor)));
-        Assert.Contains("traced run", notRun.Message);
+        // A layer is a colour group for any item, not only a traced run.
+        var placed = await Review.EditAsync(box.EntityId, new EntityEdit { RunLayerId = mine.RunLayerId }, box.Revision, null, s.Token, Ctx(Editor));
+        Assert.Equal(mine.RunLayerId, placed.RunLayerId);
+        Assert.Equal(1, (await Layers.ListByJobAsync(s.Job.JobId)).Single(l => l.RunLayerId == mine.RunLayerId).ItemCount);
+        var cleared = await Review.EditAsync(box.EntityId, new EntityEdit { ClearRunLayer = true }, placed.Revision, null, s.Token, Ctx(Editor));
+        Assert.Null(cleared.RunLayerId);
         var run = await Review.AddAsync(s.Job.JobId, Run(view.SheetViewId, [0, 0], [100, 0]), s.Token, Ctx(Editor));
         var wrongJob = await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.EditAsync(run.EntityId, new EntityEdit { RunLayerId = foreign.RunLayerId }, run.Revision, null, s.Token, Ctx(Editor)));
         Assert.Contains("not on this job", wrongJob.Message);

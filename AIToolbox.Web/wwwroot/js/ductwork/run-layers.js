@@ -10,6 +10,14 @@ export function layerOf(layers, entity) {
   return (layers || []).find((l) => l.runLayerId === entity.runLayerId) || null;
 }
 
+/** The colours new layers take in turn (the server uses the same list). */
+export const PALETTE = ["#2563eb", "#ea580c", "#0d9488", "#a16207", "#4f46e5", "#be123c", "#0369a1", "#4d7c0f"];
+
+/** The colour a new layer starts with: the next one in the palette after the layers already there. */
+export function nextColor(layers) {
+  return PALETTE[(layers || []).length % PALETTE.length];
+}
+
 /** The colour to draw a run in: its layer's colour, or null to use the usual review-status colour. */
 export function colorOf(layers, entity) {
   const color = layerOf(layers, entity)?.color;

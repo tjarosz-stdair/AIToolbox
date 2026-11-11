@@ -413,6 +413,37 @@ try {
     if (!(await drawnIn(400, 200, second.color))) throw new Error("The moved run is not drawn in its new layer's colour.");
   });
 
+  await step("a layer is added by hand from the Layers button, and any item (not only a run) is put on it with Correct", async () => {
+    const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
+    const layersNow = async () => (await state()).runLayers;
+    await s.eval("(() => { const d = document.querySelector('[data-layers]'); if (d && !d.open) d.querySelector('summary').click(); })()");
+    await s.waitFor("!!document.querySelector('[data-add-layer]')", 5000, "the Add layer link");
+    await s.eval("document.querySelector('[data-add-layer]').click()");
+    await s.waitFor("document.querySelector('.dw-dialog')?.innerText.includes('Add a layer')", 5000, "the Add a layer dialog");
+    if (await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Add layer').click(), document.querySelector('.dw-dialog')?.innerText.includes('Give the layer a name')") !== true) throw new Error("A layer with no name was not refused.");
+    await s.eval("(() => { const i = document.querySelector('.dw-dialog input.form-control'); i.value = 'Kitchen exhaust'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Add layer').click()");
+    await wait(async () => (await layersNow()).some((l) => l.name === "Kitchen exhaust"), "the new layer to be saved");
+    const mine = (await layersNow()).find((l) => l.name === "Kitchen exhaust");
+
+    // A boot (not a run) is put on it from Correct, and the card, the count of items and the saved item all agree.
+    await s.eval("(() => { const d = document.querySelector('[data-layers]'); if (d?.open) d.querySelector('summary').click(); })()");
+    await s.eval("(() => { const sel = document.querySelector('.dw-review-top select'); sel.value = 's1'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await s.waitFor("!!document.querySelector('.dw-page')?.style.transform", 10000, "the first sheet to be drawn");
+    for (let i = 0; i < 4 && !(await s.eval("!!document.querySelector('[data-id=\"e1\"]')")); i++) await s.eval("(() => { const t = document.querySelector('.dw-twisty[aria-expanded=\"false\"]'); if (t) t.click(); })()");
+    await s.click("[data-id=\"e1\"]");
+    await s.waitFor("document.querySelector('.dw-itempanel')?.innerText.includes('Boot 4x10x7')", 8000, "the boot's card");
+    await s.eval("[...document.querySelectorAll('.dw-itempanel button')].find((b) => b.textContent.startsWith('Correct')).click()");
+    await s.waitFor("document.querySelector('.dw-dialog')", 5000, "the Correct dialog");
+    await s.eval(`(() => { const sel = [...document.querySelectorAll('.dw-dialog select')].find((x) => [...x.options].some((o) => o.textContent === 'Kitchen exhaust')); sel.value = String(${mine.runLayerId}); sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Save').click()");
+    await s.waitFor("document.querySelector('[data-layer-line]')?.innerText.includes('Kitchen exhaust')", 5000, "the boot's card to show its layer");
+    await wait(async () => (await state()).entities.find((e) => e.publicId === "e1").runLayerId === mine.runLayerId, "the boot to be saved on the layer");
+    await s.eval("(() => { const d = document.querySelector('[data-layers]'); if (d && !d.open) d.querySelector('summary').click(); })()");
+    const listed = await s.eval("document.querySelector('[data-run-layers]')?.innerText || ''");
+    if (!listed.includes("1 item")) throw new Error("The layer does not say it has one item: " + listed);
+  });
+
   await step("a product is added on Setup, and another is added on the fly while correcting an item, which then uses it", async () => {
     const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
     const fillDialog = (values) => s.eval(`(() => { const d = [...document.querySelectorAll('.dw-dialog')].pop(); const inputs = d.querySelectorAll('input.form-control'); const set = (i, v) => { inputs[i].value = v; inputs[i].dispatchEvent(new Event('input', { bubbles: true })); }; ${values}; })()`);

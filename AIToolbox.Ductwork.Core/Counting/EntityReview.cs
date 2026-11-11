@@ -321,7 +321,6 @@ public sealed class EntityReviewRepository
             if (edit.ClearRunLayer) state = state with { RunLayerId = null };
             else if (edit.RunLayerId is { } layer)
             {
-                if (state.PathJson is null) throw new JobRuleViolationException("Only a traced run can be on a layer.");
                 if (layer != current.RunLayerId) await RunLayerRepository.RequireOnJobAsync(t, layer);
                 state = state with { RunLayerId = layer };
             }

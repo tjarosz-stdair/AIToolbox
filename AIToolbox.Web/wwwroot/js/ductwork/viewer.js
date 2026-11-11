@@ -296,7 +296,7 @@ export class SheetViewer {
   _drawItem(ctx, item, selected) {
     if (Array.isArray(item.path) && item.path.length >= 2) { this._drawRun(ctx, item, selected); return; }
     const r = geo.boxToScreen(this.view, item.box);
-    const color = COLORS[item.status] || COLORS.proposed;
+    const color = item.color || COLORS[item.status] || COLORS.proposed;   // an item on a layer is drawn in the layer's colour
     const w = Math.max(r.w, 5);
     const hh = Math.max(r.h, 5);
     const x = r.x - (w - r.w) / 2;
