@@ -962,3 +962,21 @@ test("hidden run layers are remembered per job and a blocked or broken store nev
   assert.deepEqual([...rl.loadHiddenRunLayers(3, blocked)], []);
   rl.saveHiddenRunLayers(3, new Set([1]), blocked);
 });
+
+// ------------------------------------------------------------------ an item for every building type
+test("the building-type choice can be one type, all of them or neither, and 'all' has its own group in the tree", () => {
+  const types = [{ buildingTypeId: 4, name: "Capewood" }, { buildingTypeId: 5, name: "Forestwood" }];
+  assert.deepEqual(m.buildingOptions(types).map((o) => o[1]), ["Not assigned", "All building types", "Capewood", "Forestwood"]);
+  assert.deepEqual(m.buildingChoice(""), { buildingTypeId: null, appliesToAllBuildingTypes: false });
+  assert.deepEqual(m.buildingChoice("5"), { buildingTypeId: 5, appliesToAllBuildingTypes: false });
+  assert.deepEqual(m.buildingChoice("all"), { buildingTypeId: null, appliesToAllBuildingTypes: true });
+  assert.equal(m.buildingValue({ appliesToAllBuildingTypes: true, buildingTypeId: null }), "all");
+  assert.equal(m.buildingValue({ buildingTypeId: 4 }), 4);
+  assert.equal(m.buildingValue({}), "");
+  assert.equal(m.buildingKey({ appliesToAllBuildingTypes: true }), "all");
+
+  const riser = { publicId: "r", type: "Dryer vent", size: "4in", appliesToAllBuildingTypes: true, buildingTypeId: null, quantity: 30, reviewStatus: "Proposed" };
+  const boot = { publicId: "b", type: "Boot", size: "4x10x7", buildingTypeId: 4, quantity: 1, reviewStatus: "Proposed" };
+  const nodes = m.buildTree([riser, boot], types);
+  assert.deepEqual(nodes.map((n) => n.label).sort(), ["All building types", "Capewood"]);
+});

@@ -21,7 +21,7 @@ public sealed class JobCompletionProbe : ICompletionProbe
                 (SELECT COUNT(*) FROM ductwork.BuildingType b
                  WHERE b.JobId = @j AND b.Confirmed = 0
                    AND EXISTS (SELECT 1 FROM ductwork.Entity e
-                               WHERE e.BuildingTypeId = b.BuildingTypeId AND e.Disposition = 'Included' AND e.ReviewStatus <> 'Rejected'));
+                               WHERE (e.BuildingTypeId = b.BuildingTypeId OR e.AppliesToAllBuildingTypes = 1) AND e.Disposition = 'Included' AND e.ReviewStatus <> 'Rejected'));
             """;
         command.Parameters.AddWithValue("@j", jobId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

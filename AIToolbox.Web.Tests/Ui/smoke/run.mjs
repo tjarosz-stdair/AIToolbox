@@ -444,6 +444,20 @@ try {
     if (!listed.includes("1 item")) throw new Error("The layer does not say it has one item: " + listed);
   });
 
+  await step("an item can be put on all building types from Correct, and the tree gives it its own group", async () => {
+    const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
+    await s.waitFor("document.querySelector('.dw-itempanel')?.innerText.includes('Boot 4x10x7')", 8000, "the boot's card");
+    await s.eval("[...document.querySelectorAll('.dw-itempanel button')].find((b) => b.textContent.startsWith('Correct')).click()");
+    await s.waitFor("document.querySelector('.dw-dialog')", 5000, "the Correct dialog");
+    const options = await s.eval("(() => { const sel = [...document.querySelectorAll('.dw-dialog select')].find((x) => [...x.options].some((o) => o.textContent === 'All building types')); return sel ? [...sel.options].map((o) => o.textContent) : null; })()");
+    if (!options || options[1] !== "All building types") throw new Error("The building type choice has no 'All building types' option: " + JSON.stringify(options));
+    await s.eval("(() => { const sel = [...document.querySelectorAll('.dw-dialog select')].find((x) => [...x.options].some((o) => o.textContent === 'All building types')); sel.value = 'all'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Save').click()");
+    await wait(async () => (await state()).entities.find((e) => e.publicId === "e1").appliesToAllBuildingTypes === true, "the boot to be saved for all building types");
+    await s.waitFor("document.querySelector('.dw-itempanel')?.innerText.includes('all building types')", 5000, "the card to say all building types");
+    await s.waitFor("[...document.querySelectorAll('.dw-tree')].some((t) => t.innerText.includes('All building types'))", 5000, "the tree group");
+  });
+
   await step("a product is added on Setup, and another is added on the fly while correcting an item, which then uses it", async () => {
     const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
     const fillDialog = (values) => s.eval(`(() => { const d = [...document.querySelectorAll('.dw-dialog')].pop(); const inputs = d.querySelectorAll('input.form-control'); const set = (i, v) => { inputs[i].value = v; inputs[i].dispatchEvent(new Event('input', { bubbles: true })); }; ${values}; })()`);

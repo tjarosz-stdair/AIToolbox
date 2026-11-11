@@ -71,9 +71,9 @@ public sealed class ReportService
 
         var details = entities
             .Where(e => e.ReviewStatus != Contracts.ReviewStatus.Rejected)
-            .OrderBy(e => e.BuildingTypeId is { } id && names.TryGetValue(id, out var n) ? n : "~", StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Type, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.EntityId)
+            .OrderBy(e => e.AppliesToAllBuildingTypes ? "~~" : e.BuildingTypeId is { } id && names.TryGetValue(id, out var n) ? n : "~", StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Type, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.EntityId)
             .Select(e => new ReportDetail(
-                e.BuildingTypeId is { } id2 && names.TryGetValue(id2, out var name) ? name : CountSheetBuilder.UnassignedName, e.Type, e.Category, e.Tag, e.Size, e.Manufacturer, e.Model, e.CustomerPartCode,
+                e.AppliesToAllBuildingTypes ? CountSheetBuilder.AllBuildingTypesName : e.BuildingTypeId is { } id2 && names.TryGetValue(id2, out var name) ? name : CountSheetBuilder.UnassignedName, e.Type, e.Category, e.Tag, e.Size, e.Manufacturer, e.Model, e.CustomerPartCode,
                 e.Quantity, e.Unit.ToString(), e.Method.ToString(), e.Confidence, e.ReviewStatus.ToString(), e.Disposition.ToString(), e.ResolutionSource.ToString(), e.IsStale,
                 e.DispositionReason, e.Evidence, e.SheetViewRef)).ToList();
 

@@ -225,8 +225,8 @@ export async function render(container, ctx) {
 
   const expandTo = (e) => {
     if (!e) return;
-    st.expanded.add(`bt:${e.buildingTypeId ?? "none"}`);
-    st.expanded.add(`g:${e.buildingTypeId ?? "none"}:${[e.type, e.size ?? "", e.tag ?? ""].join("|")}`);
+    st.expanded.add(`bt:${model.buildingKey(e)}`);
+    st.expanded.add(`g:${model.buildingKey(e)}:${[e.type, e.size ?? "", e.tag ?? ""].join("|")}`);
   };
 
   const queue = () => visibleEntities();
@@ -300,24 +300,25 @@ export async function render(container, ctx) {
       manufacturer: h("input", { class: "form-control", value: entity.manufacturer || "", maxlength: 100 }),
       model: h("input", { class: "form-control", value: entity.model || "", maxlength: 100 }),
       partCode: h("input", { class: "form-control", value: entity.customerPartCode || "", maxlength: 100 }),
-      building: select([["", "Not assigned"], ...st.types.map((t) => [t.buildingTypeId, t.name])], entity.buildingTypeId ?? ""),
+      building: select(model.buildingOptions(st.types), model.buildingValue(entity)),
       product: productSelect(ctx, st.products, entity.unit, entity.jobProductId ?? null),
       layer: select(rl.layerOptions(st.runLayers, null), entity.runLayerId ?? ""),
       reason: h("input", { class: "form-control", maxlength: 400, placeholder: "Optional note on why" })
     };
     const result = await dialog({
       title: "Correct this item", wide: true,
-      body: h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Quantity", f.quantity), field("Unit", f.unit), field("Building type", f.building),
+      body: h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Quantity", f.quantity), field("Unit", f.unit), field("Building type", f.building, "All building types counts it once in every building type, times each one's multiplier."),
         field("Category", f.category), field("Manufacturer", f.manufacturer), field("Model", f.model), field("Part code", f.partCode), field("Product", f.product, "What it is bought as. Packs are worked out from it on the Count sheet."), field("Layer", f.layer, "A colour group for the sheet. It only changes how the item looks there, never the count. Make new layers from the Layers button."), field("Note", f.reason)),
       actions: [{ label: "Cancel" }, { label: "Save", kind: "primary", validate: () => (!f.type.value.trim() ? "An item needs a type." : Number(f.quantity.value) < 0 ? "A quantity cannot be negative." : null) }]
     });
     if (result !== "Save") return;
-    const bt = f.building.value === "" ? null : Number(f.building.value);
+    const where = model.buildingChoice(f.building.value);
+    const bt = where.buildingTypeId;
     const wantedLayer = f.layer.value === "" ? null : Number(f.layer.value);
     const layerChange = wantedLayer !== (entity.runLayerId ?? null) ? (wantedLayer === null ? { clearRunLayer: true } : { runLayerId: wantedLayer }) : {};
     const body = {
       expectedRevision: entity.revision, reason: f.reason.value.trim() || null, type: f.type.value, size: f.size.value, tag: f.tag.value, category: f.category.value, manufacturer: f.manufacturer.value,
-      model: f.model.value, customerPartCode: f.partCode.value, quantity: Number(f.quantity.value), unit: f.unit.value, buildingTypeId: bt, clearBuildingType: bt === null && entity.buildingTypeId != null,
+      model: f.model.value, customerPartCode: f.partCode.value, quantity: Number(f.quantity.value), unit: f.unit.value, buildingTypeId: bt, appliesToAllBuildingTypes: where.appliesToAllBuildingTypes, clearBuildingType: bt === null && !where.appliesToAllBuildingTypes && entity.buildingTypeId != null,
       viewId: null, clearSheetView: false, jobProductId: chosenProductId(f.product), clearJobProduct: chosenProductId(f.product) === null && entity.jobProductId != null, ...layerChange
     };
     const updated = await ctx.edit(() => ctx.api.patch(`/jobs/${ctx.jobId}/entities/${entity.publicId}`, body));
@@ -356,10 +357,10 @@ export async function render(container, ctx) {
     const f = {
       type: h("input", { class: "form-control", maxlength: 100, placeholder: "For example Boot, Damper, Grille" }), size: h("input", { class: "form-control", maxlength: 100 }),
       tag: h("input", { class: "form-control", maxlength: 100 }), quantity: h("input", { class: "form-control", type: "number", min: "0", step: "any", value: 1 }), unit: select(UNITS, "EA"),
-      building: select([["", "Not assigned"], ...st.types.map((t) => [t.buildingTypeId, t.name])], ""), evidence: h("input", { class: "form-control", maxlength: 1000, placeholder: "What you saw" })
+      building: select(model.buildingOptions(st.types), ""), evidence: h("input", { class: "form-control", maxlength: 1000, placeholder: "What you saw" })
     };
     const result = await dialog({
-      title: "Add an item the detector missed", body: h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Quantity", f.quantity), field("Unit", f.unit), field("Building type", f.building), field("Note", f.evidence)),
+      title: "Add an item the detector missed", body: h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Quantity", f.quantity), field("Unit", f.unit), field("Building type", f.building, "All building types counts it once in every building type, times each one's multiplier."), field("Note", f.evidence)),
       actions: [{ label: "Cancel" }, { label: "Add", kind: "primary", validate: () => (f.type.value.trim() ? null : "An item needs a type.") }]
     });
     if (result !== "Add") return;
@@ -368,7 +369,7 @@ export async function render(container, ctx) {
     const box = geo.boxAround(point, 24, st.viewer.pageW, st.viewer.pageH);
     const created = await ctx.edit(() => ctx.api.post(`/jobs/${ctx.jobId}/entities`, {
       type: f.type.value.trim(), size: f.size.value.trim() || null, tag: f.tag.value.trim() || null, quantity: Number(f.quantity.value), unit: f.unit.value,
-      buildingTypeId: f.building.value === "" ? null : Number(f.building.value), viewId: view.viewId, box: [box.x0, box.y0, box.x1, box.y1], evidence: f.evidence.value.trim() || null
+      ...model.buildingChoice(f.building.value), viewId: view.viewId, box: [box.x0, box.y0, box.x1, box.y1], evidence: f.evidence.value.trim() || null
     }), { ok: "Added." });
     if (!created) return;
     setEntities([...st.entities, created]);
@@ -404,7 +405,7 @@ export async function render(container, ctx) {
       type: h("input", { class: "form-control", maxlength: 100, value: "Flex duct", list: "dw-run-types" }),
       size: h("input", { class: "form-control", maxlength: 100, placeholder: "For example 7in, 4in, 6in" }),
       tag: h("input", { class: "form-control", maxlength: 100 }),
-      building: select([["", "Not assigned"], ...st.types.map((t) => [t.buildingTypeId, t.name])], view.buildingTypeId ?? ""),
+      building: select(model.buildingOptions(st.types), view.buildingTypeId ?? ""),
       product: productSelect(ctx, st.products, "LF", null),
       layer: select(rl.layerOptions(st.runLayers, "Automatic (named from the type and size)"), ""),
       note: h("input", { class: "form-control", maxlength: 1000, placeholder: "What you traced" })
@@ -414,13 +415,13 @@ export async function render(container, ctx) {
       body: h("div", {},
         h("datalist", { id: "dw-run-types" }, RUN_TYPES.map((t) => h("option", { value: t }))),
         h("p", { class: "mb-2" }, h("strong", {}, `${feet.toFixed(2)} ft`), ` along the line you traced, at ${geo.scaleLabel(view.scaleRatio)} (view "${view.title}"). The saved length is measured again on the server.`),
-        h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Building type", f.building), field("Product", f.product, "Optional. Packs are worked out from it."), field("Layer", f.layer, "The colour group this run is drawn in. Automatic uses (or makes) the layer named after its type and size."), field("Note", f.note))),
+        h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Building type", f.building, "All building types counts it once in every building type, times each one's multiplier."), field("Product", f.product, "Optional. Packs are worked out from it."), field("Layer", f.layer, "The colour group this run is drawn in. Automatic uses (or makes) the layer named after its type and size."), field("Note", f.note))),
       actions: [{ label: "Cancel" }, { label: "Add run", kind: "primary", validate: () => (f.type.value.trim() ? null : "A run needs a type.") }]
     });
     if (result !== "Add run") { st.viewer.resumeTrace(points); return; }   // cancelled: the line stays so it can be saved, edited or dropped
     const created = await ctx.edit(() => ctx.api.post(`/jobs/${ctx.jobId}/entities`, {
       type: f.type.value.trim(), size: f.size.value.trim() || null, tag: f.tag.value.trim() || null, unit: "LF", quantity: 1,
-      buildingTypeId: f.building.value === "" ? null : Number(f.building.value), viewId: view.viewId, path: points, evidence: f.note.value.trim() || null, jobProductId: chosenProductId(f.product), runLayerId: f.layer.value === "" ? null : Number(f.layer.value)
+      ...model.buildingChoice(f.building.value), viewId: view.viewId, path: points, evidence: f.note.value.trim() || null, jobProductId: chosenProductId(f.product), runLayerId: f.layer.value === "" ? null : Number(f.layer.value)
     }), { ok: "Run added." });
     if (!created) { st.viewer.resumeTrace(points); return; }
     await reloadRunLayers();   // the run may have made its layer
@@ -738,7 +739,7 @@ export async function render(container, ctx) {
     if (!e) { put(els.panel, sheetPanel()); return; }
     const can = ctx.canChange;
     const sheet = model.sheetOf(e, st.sheets);
-    const typeName = st.types.find((t) => t.buildingTypeId === e.buildingTypeId)?.name;
+    const typeName = e.appliesToAllBuildingTypes ? "all building types" : st.types.find((t) => t.buildingTypeId === e.buildingTypeId)?.name;
 
     const confidence = h("div", { class: "dw-confbar", title: `Detector confidence ${pct(e.confidence)}` }, h("div", { style: { width: pct(e.confidence) } }));
     const history = h("div", { class: "dw-history" });

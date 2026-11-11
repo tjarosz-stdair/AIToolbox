@@ -71,12 +71,36 @@ export function itemLabel(e) {
  * Building type, then kind of item, then the items. Each node carries its count and how many are still proposals, so
  * the tree can show where the work is.
  */
+/** The select value meaning "applies to every building type". */
+export const ALL_TYPES = "all";
+
+/** The building-type choices for a dialog: not assigned, every building type at once, then each type. */
+export function buildingOptions(types) {
+  return [["", "Not assigned"], [ALL_TYPES, "All building types"], ...(types || []).map((t) => [t.buildingTypeId, t.name])];
+}
+
+/** The select value for an item's building type. */
+export function buildingValue(entity) {
+  return entity?.appliesToAllBuildingTypes ? ALL_TYPES : entity?.buildingTypeId ?? "";
+}
+
+/** What to send for a chosen value: a building type, "all of them", or neither. The item can be on one or on all, never both. */
+export function buildingChoice(value) {
+  if (value === ALL_TYPES) return { buildingTypeId: null, appliesToAllBuildingTypes: true };
+  return { buildingTypeId: value === "" || value == null ? null : Number(value), appliesToAllBuildingTypes: false };
+}
+
+/** The tree/expansion key of the group an item sits in. */
+export function buildingKey(entity) {
+  return entity?.appliesToAllBuildingTypes ? ALL_TYPES : entity?.buildingTypeId ?? "none";
+}
+
 export function buildTree(entities, buildingTypes) {
   const names = new Map(buildingTypes.map((b) => [b.buildingTypeId, b.name]));
   const byType = new Map();
   for (const e of entities) {
-    const key = e.buildingTypeId ?? "none";
-    if (!byType.has(key)) byType.set(key, { key: `bt:${key}`, id: e.buildingTypeId ?? null, label: e.buildingTypeId ? names.get(e.buildingTypeId) || `Type ${e.buildingTypeId}` : "Not assigned to a building type", groups: new Map(), items: [] });
+    const key = buildingKey(e);
+    if (!byType.has(key)) byType.set(key, { key: `bt:${key}`, id: e.buildingTypeId ?? null, label: e.appliesToAllBuildingTypes ? "All building types" : e.buildingTypeId ? names.get(e.buildingTypeId) || `Type ${e.buildingTypeId}` : "Not assigned to a building type", groups: new Map(), items: [] });
     const node = byType.get(key);
     node.items.push(e);
     const gkey = [e.type, e.size ?? "", e.tag ?? ""].join("|");

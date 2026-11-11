@@ -184,6 +184,36 @@ public sealed class EntityReviewTests(SqlFixture db) : IClassFixture<SqlFixture>
         Assert.Equal(2, await EventsAsync(s.Job.JobId, "review.disposition"));
     }
 
+    // ---- an item for every building type
+
+    [Fact]
+    public async Task An_item_can_apply_to_all_building_types_instead_of_one_and_never_both_and_it_can_be_undone()
+    {
+        var s = await JobWithItemsAsync();
+        var item = s.Items[0];
+        var type = await new BuildingTypeRepository(db.ConnectionString).CreateAsync(s.Job.JobId, new NewBuildingType { Name = "Type 9" }, s.Token, Ctx(Editor));
+        var placed = await Review.EditAsync(item.EntityId, new EntityEdit { BuildingTypeId = type.BuildingTypeId }, item.Revision, null, s.Token, Ctx(Editor));
+
+        // Choosing "all" takes off the single building type.
+        var all = await Review.EditAsync(item.EntityId, new EntityEdit { AppliesToAllBuildingTypes = true }, placed.Revision, null, s.Token, Ctx(Editor));
+        Assert.Equal((true, (long?)null), (all.AppliesToAllBuildingTypes, all.BuildingTypeId));
+
+        // Both at once is refused; choosing one building type takes it off "all".
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.EditAsync(item.EntityId, new EntityEdit { AppliesToAllBuildingTypes = true, BuildingTypeId = type.BuildingTypeId }, all.Revision, null, s.Token, Ctx(Editor)));
+        var one = await Review.EditAsync(item.EntityId, new EntityEdit { BuildingTypeId = type.BuildingTypeId }, all.Revision, null, s.Token, Ctx(Editor));
+        Assert.Equal((false, (long?)type.BuildingTypeId), (one.AppliesToAllBuildingTypes, one.BuildingTypeId));
+
+        // It is a revision like any other, so undo brings the earlier state back.
+        var back = await Review.EditAsync(item.EntityId, new EntityEdit { AppliesToAllBuildingTypes = true }, one.Revision, null, s.Token, Ctx(Editor));
+        var undone = await Review.UndoAsync(item.EntityId, s.Token, Ctx(Editor));
+        Assert.Equal((false, (long?)type.BuildingTypeId), (undone.AppliesToAllBuildingTypes, undone.BuildingTypeId));
+
+        // An item added by hand can be for all building types from the start, but not with a building type too.
+        var added = await Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Dryer vent", AppliesToAllBuildingTypes = true }, s.Token, Ctx(Editor));
+        Assert.True(added.AppliesToAllBuildingTypes);
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Dryer vent", AppliesToAllBuildingTypes = true, BuildingTypeId = type.BuildingTypeId }, s.Token, Ctx(Editor)));
+    }
+
     // ---- edits
 
     [Fact]

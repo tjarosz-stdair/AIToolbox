@@ -64,6 +64,8 @@ public sealed record EntityRecord
     public long? JobProductId { get; init; }
     /// <summary>The run layer (a named colour group) a traced run is on.</summary>
     public long? RunLayerId { get; init; }
+    /// <summary>The item applies to every building type of the job (counted once in each, times that type's multiplier) instead of to one. Then <see cref="BuildingTypeId"/> is null.</summary>
+    public bool AppliesToAllBuildingTypes { get; init; }
 }
 
 public sealed record EntityFilter
@@ -166,7 +168,7 @@ public sealed class EntityRepository
         // The public ids of the view and sheet an item sits on, so a screen can place it without knowing internal ids.
         "(SELECT v.PublicId FROM ductwork.SheetView v WHERE v.SheetViewId = ductwork.Entity.SheetViewId), " +
         "(SELECT s.PublicId FROM ductwork.SheetView v JOIN ductwork.Sheet s ON s.SheetId = v.SheetId WHERE v.SheetViewId = ductwork.Entity.SheetViewId), " +
-        "PathJson, PacksOverride, PackFlagAck, JobProductId, RunLayerId";
+        "PathJson, PacksOverride, PackFlagAck, JobProductId, RunLayerId, AppliesToAllBuildingTypes";
 
     internal static EntityRecord Map(SqlDataReader r) => new()
     {
@@ -208,7 +210,8 @@ public sealed class EntityRepository
         PacksOverride = r.IsDBNull(38) ? null : r.GetInt32(38),
         PackFlagAck = S(r, 39),
         JobProductId = r.IsDBNull(40) ? null : r.GetInt64(40),
-        RunLayerId = r.IsDBNull(41) ? null : r.GetInt64(41)
+        RunLayerId = r.IsDBNull(41) ? null : r.GetInt64(41),
+        AppliesToAllBuildingTypes = r.GetBoolean(42)
     };
 
     private static string? S(SqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);

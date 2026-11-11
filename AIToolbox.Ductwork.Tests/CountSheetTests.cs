@@ -42,6 +42,37 @@ public class CountSheetTests
 
     private static CountBlock Block(CountSheet s, string name) => s.Blocks.Single(b => b.Name == name);
 
+    // ---- one item for every building type
+
+    [Fact]
+    public void An_item_for_all_building_types_is_counted_once_in_each_with_that_types_multiplier()
+    {
+        var a = Type("Capewood", 4);
+        var b = Type("Forestwood", 2);
+        var riser = Item(null, "Dryer vent", "4in", qty: 30, unit: QuantityUnit.LF) with { AppliesToAllBuildingTypes = true };
+        var sheet = Sheet([a, b], [riser, Item(a)]);
+
+        Assert.Equal((30m, 120m), (Block(sheet, "Capewood").Lines.Single(l => l.Type == "Dryer vent").QuantityPerBuilding, Block(sheet, "Capewood").Lines.Single(l => l.Type == "Dryer vent").ExtendedQuantity!.Value));
+        Assert.Equal(60m, Block(sheet, "Forestwood").Lines.Single().ExtendedQuantity);
+        Assert.Equal(180m, sheet.Totals.Single(t => t.Type == "Dryer vent").Total);       // 30 x 4 + 30 x 2
+        Assert.DoesNotContain(sheet.Blocks, x => x.IsUnassigned);                          // it is not "not assigned"
+    }
+
+    [Fact]
+    public void An_item_for_all_building_types_waits_for_any_unconfirmed_multiplier_and_has_a_home_when_there_are_no_types()
+    {
+        var a = Type("Capewood", 4);
+        var b = Type("Forestwood", null, confirmed: false);
+        var riser = Item(null, "Dryer vent", "4in", qty: 30, unit: QuantityUnit.LF) with { AppliesToAllBuildingTypes = true };
+
+        var waiting = Sheet([a, b], [riser]);
+        Assert.Null(waiting.Totals.Single().Total);                                        // never a partial sum presented as final
+        Assert.Contains("Forestwood", waiting.UnconfirmedBuildingTypes);
+
+        var none = Sheet([], [riser]);                                                     // no building types yet: counted once, as unassigned
+        Assert.Equal(30m, Block(none, CountSheetBuilder.UnassignedName).Lines.Single().ExtendedQuantity);
+    }
+
     // ---- extension
 
     [Fact]

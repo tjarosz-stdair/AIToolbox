@@ -151,6 +151,8 @@ public sealed record OpenFinding(Guid FindingId, FindingKind Kind, string Questi
 public static class CountSheetBuilder
 {
     public const string UnassignedName = "Not assigned to a building type";
+    /// <summary>How an item that applies to every building type is described where it is listed on its own (it is counted in each type's block).</summary>
+    public const string AllBuildingTypesName = "All building types";
 
     /// <summary>The most items a whole line may have for a product to be chosen for all of them in one request.</summary>
     public const int MaxMappable = 5000;
@@ -220,7 +222,8 @@ public static class CountSheetBuilder
 
         foreach (var type in buildingTypes.OrderBy(b => b.Name, StringComparer.OrdinalIgnoreCase))
         {
-            var items = live.Where(e => e.BuildingTypeId == type.BuildingTypeId).ToList();
+            // An item that applies to every building type is counted once in each, with that type's own multiplier.
+            var items = live.Where(e => e.BuildingTypeId == type.BuildingTypeId || e.AppliesToAllBuildingTypes).ToList();
             var lines = BuildLines(items, type.Multiplier, type.Confirmed);
             blocks.Add(new CountBlock
             {
@@ -235,7 +238,7 @@ public static class CountSheetBuilder
             });
         }
 
-        var orphans = live.Where(e => e.BuildingTypeId is null || !types.ContainsKey(e.BuildingTypeId.Value)).ToList();
+        var orphans = live.Where(e => e.AppliesToAllBuildingTypes ? types.Count == 0 : e.BuildingTypeId is null || !types.ContainsKey(e.BuildingTypeId.Value)).ToList();   // "all" with no building types has nowhere to go yet
         if (orphans.Count > 0)
         {
             // Counted once. Having no building type is itself something to fix, so the block says so.
