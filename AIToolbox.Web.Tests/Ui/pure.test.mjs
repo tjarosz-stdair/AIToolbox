@@ -899,7 +899,11 @@ test("count sheet estimates: flag wording and colour, typed numbers are checked,
   assert.equal(m.allowanceText({ ...t, wastePercent: 0 }), "");
   assert.equal(m.allowanceText({ ...t, countedWithAllowance: null }), "TBD");
   assert.equal(m.packSizeText(t), "25 LF/pack");
-  assert.equal(m.packSizeText({ packUnit: "EA", packQuantity: 1 }), "EA");                       // bought one at a time: no pack to describe
+  assert.equal(m.packSizeText({ packUnit: "EA", packQuantity: 1 }), "");                         // bought one at a time: the unit is beside the number already
+  assert.equal(m.subtotalText(t), "6 PK");
+  assert.equal(m.subtotalText({ productName: "Fan", packs: 1, packUnit: "EA", packQuantity: 1 }), "1 EA");
+  assert.equal(m.subtotalText({ ...t, packs: null }), "TBD");
+  assert.equal(m.subtotalText({ ...t, productName: null }), "");
   assert.equal(m.packSizeText({ packUnit: "EA", packQuantity: 12 }), "12 EA/pack");
   assert.equal(m.packLengthText({ productName: "Grille", packs: 7, packQuantity: 1, packUnit: "EA" }), "7 EA");
   assert.equal(m.packLengthText(t), "150 LF");

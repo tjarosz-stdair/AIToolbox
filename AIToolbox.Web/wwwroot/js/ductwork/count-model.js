@@ -18,10 +18,21 @@ export function overageText(run, unit = "") {
   return `Overage: ${fmt(run.leftover)}${unit ? " " + unit : ""} (${fmt(run.leftoverPercent, 1)}% of pack total)`;
 }
 
-/** The unit of measure under a line's subtotal: "25 LF/pack", or just "EA" for a product bought one at a time. */
+/** A product bought one at a time: no pack to describe. */
+export function soldEach(t) {
+  return t.packUnit === "EA" && Number(t.packQuantity) === 1;
+}
+
+/** A line's subtotal with its unit of measure: "7 PK" for packs, "12 EA" for a product bought one at a time. "TBD" while it is to be determined, "" with no product. */
+export function subtotalText(t) {
+  if (!t.productName) return "";
+  if (t.packs == null) return "TBD";
+  return `${t.packs} ${soldEach(t) ? "EA" : "PK"}`;
+}
+
+/** The conversion under a subtotal: "25 LF/pack". Nothing for a product bought one at a time, whose unit is already beside the number. */
 export function packSizeText(t) {
-  if (t.packUnit === "EA" && Number(t.packQuantity) === 1) return "EA";
-  return `${fmt(t.packQuantity)} ${t.packUnit}/pack`;
+  return soldEach(t) ? "" : `${fmt(t.packQuantity)} ${t.packUnit}/pack`;
 }
 
 /** The length of pack bought for a line: packs times the pack size ("TBD" while the packs are to be determined, "" with no product). */

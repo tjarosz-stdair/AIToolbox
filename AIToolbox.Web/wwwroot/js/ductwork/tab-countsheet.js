@@ -5,7 +5,7 @@
 
 import { h, clear, badge, titleCase, fmtQty, fmtBytes, fmtDate, toCsv, download, toast } from "./util.js";
 import { countSheetBlockers } from "./model.js";
-import { areaCsvRows, areaNoteText, allowanceText, flagKind, flagText, flagTone, flaggedRunRows, overageText, packLengthText, packSizeText, packsText, parsePacks, parseWaste, totalsCsvRows, unacknowledgedFlags } from "./count-model.js";
+import { areaCsvRows, areaNoteText, allowanceText, flagKind, flagText, flagTone, flaggedRunRows, overageText, packLengthText, packSizeText, subtotalText, parsePacks, parseWaste, totalsCsvRows, unacknowledgedFlags } from "./count-model.js";
 import { chosenProductId, productSelect } from "./products-ui.js";
 import { NEW_PRODUCT } from "./products-model.js";
 
@@ -138,8 +138,8 @@ function totals(ctx, sheet, products, repaint) {
       h("td", {}, h("div", { class: "d-flex align-items-center gap-1" }, wasteBox, "%")),
       h("td", { class: "text-end" }, allowanceText(t) || h("span", { class: "text-muted" }, "")),
       h("td", {}, productBox),
-      h("td", { class: "text-end" }, t.productName ? (t.packs == null ? h("span", { class: "text-muted" }, "TBD") : h("strong", {}, packsText(t))) : "", t.productName && t.packQuantity ? h("div", { class: "small text-muted" }, packSizeText(t)) : null),
-      h("td", { class: "text-end", dataset: { packLength: "" } }, t.productName && t.packs == null ? h("span", { class: "text-muted" }, "TBD") : packLengthText(t)),
+      h("td", { class: "text-end", dataset: { subtotal: "" } }, t.productName ? (t.packs == null ? h("span", { class: "text-muted" }, "TBD") : h("strong", {}, subtotalText(t))) : "", t.productName && t.packQuantity && packSizeText(t) ? h("div", { class: "small text-muted" }, packSizeText(t)) : null),
+      h("td", { class: "text-end", dataset: { packLength: "" } }, t.productName && t.packs == null ? h("span", { class: "text-muted" }, "TBD") : h("strong", {}, packLengthText(t))),
       h("td", { class: "small" }, t.pendingBuildingTypes?.length ? `Multiplier for ${t.pendingBuildingTypes.join(", ")}` : t.proposedCount ? `${t.proposedCount} unverified` : "",
         t.unacknowledgedFlags ? h("div", {}, h("span", { class: "dw-flag dw-flag-leftover" }, "▲"), ` ${t.unacknowledgedFlags} to look at`) : null));
     if (!t.runs?.length) return [main];
