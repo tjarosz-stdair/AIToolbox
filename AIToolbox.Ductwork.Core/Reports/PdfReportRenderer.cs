@@ -104,6 +104,7 @@ public sealed class PdfReportRenderer : IReportRenderer
         {
             // Space above, so the note does not sit against the foot of the totals table.
             section.AddParagraph("Areas marked on the drawings", "Muted").Format.SpaceBefore = 12;
+            section.LastParagraph!.Format.KeepWithNext = true;   // and stays with the first note under it
             foreach (var n in model.Sheet.AreaNotes) Bullet(section, ReportText.AreaNoteText(n));
         }
 
@@ -114,6 +115,7 @@ public sealed class PdfReportRenderer : IReportRenderer
             var runsNote = section.AddParagraph("Runs to look at: estimates from this job's settings, for information.", "Muted");
             runsNote.Format.SpaceBefore = 12;
             runsNote.Format.SpaceAfter = 4;
+            runsNote.Format.KeepWithNext = true;   // moves to the next page with the table's first rows instead of being left behind
             var flags = NewTable(section, width, [16, 8, 14, 9, 9, 9, 24, 11], ["Description", "Size", "Building type", "Length per building", "Packs per building", "Packs for the job", "Left over", "Status"], numeric: [3, 4, 5]);
             foreach (var (line, run) in flagged)
                 Row(flags, [line.Type, line.Size, run.BuildingType, ReportText.Qty(run.Length), run.Packs.ToString(CultureInfo.InvariantCulture), run.PacksTotal is { } pt ? pt.ToString(CultureInfo.InvariantCulture) : "TBD", ReportText.FlagText(run), ReportText.FlagStatus(run)], [3, 4, 5]);
