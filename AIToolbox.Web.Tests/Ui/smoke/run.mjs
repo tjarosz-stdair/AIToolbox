@@ -458,6 +458,50 @@ try {
     await s.waitFor("[...document.querySelectorAll('.dw-tree')].some((t) => t.innerText.includes('All building types'))", 5000, "the tree group");
   });
 
+  await step("registers are attached to every boot from one button, drawn on the boots, listed in the tree and cards, and a boot with none says so", async () => {
+    const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
+    const spot = (px, py) => s.eval(`(() => { const vp = document.querySelector('.dw-viewport').getBoundingClientRect(); const page = document.querySelector('.dw-page'); const t = page.style.transform.match(/translate\\(([-\\d.]+)px, ([-\\d.]+)px\\) scale\\(([\\d.]+)\\)/); const k = Number(t[3]) * (page.width / 612); return { x: vp.x + Number(t[1]) + ${px} * k, y: vp.y + Number(t[2]) + ${py} * k }; })()`);
+    const colorsAt = async (px, py) => { const p = await spot(px, py); return s.eval(`(() => { const c = document.querySelector('.dw-overlay-canvas'); const r = c.getBoundingClientRect(); const k = c.width / r.width; const d = c.getContext('2d').getImageData(Math.round((${p.x} - r.x - 3) * k), Math.round((${p.y} - r.y - 3) * k), Math.round(7 * k), Math.round(7 * k)).data; const out = []; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) out.push([d[i], d[i + 1], d[i + 2]]); return out; })()`); };
+    const blueAt = async (px, py) => (await colorsAt(px, py)).some((c) => Math.abs(c[0] - 0x25) <= 20 && Math.abs(c[1] - 0x63) <= 20 && Math.abs(c[2] - 0xeb) <= 20);
+
+    await s.eval("(() => { const sel = document.querySelector('.dw-review-top select'); sel.value = 's1'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await s.waitFor("!!document.querySelector('.dw-page')?.style.transform", 10000, "the first sheet to be drawn");
+    await s.waitFor("!!document.querySelector('[data-add-registers]')", 5000, "the Add registers button");
+    if (!/no register/.test(await s.eval("document.querySelector('[data-register-nudge]').textContent"))) throw new Error("The button does not say how many boots have no register.");
+    if (await blueAt(210, 140)) throw new Error("A boot with no register already shows the register mark.");
+
+    await s.eval("document.querySelector('[data-add-registers]').click()");
+    await s.waitFor("document.querySelector('.dw-dialog')?.innerText.includes('Add registers to boots')", 5000, "the Add registers dialog");
+    await s.eval("(() => { const i = document.querySelector('.dw-dialog input.form-control'); i.value = 'White louvered'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => /^Add \\d+ register/.test(b.textContent)).click()");
+    await wait(async () => (await state()).entities.filter((e) => e.parentId).length >= 3, "the registers to be made");
+    await s.waitFor("!document.querySelector('[data-add-registers]')", 5000, "the button to go once every boot has a register");
+
+    // The mark is drawn on a boot, and the boot's row and card say it has a register.
+    await new Promise((r) => setTimeout(r, 400));
+    if (!(await blueAt(210, 140))) throw new Error("The register mark is not drawn on the boot.");
+    for (let i = 0; i < 4 && !(await s.eval("!!document.querySelector('[data-id=\"e2\"]')")); i++) await s.eval("(() => { const t = document.querySelector('.dw-twisty[aria-expanded=\"false\"]'); if (t) t.click(); })()");
+    await s.waitFor("document.querySelector('[data-id=\"e2\"]')?.innerText.includes('register')", 5000, "the boot's row to say it has a register");
+    await s.click("[data-id=\"e2\"]");
+    await s.waitFor("(document.querySelector('[data-register-line]')?.innerText || '').includes('Register:') && document.querySelector('[data-register-line]').innerText.includes('4x12') && document.querySelector('[data-register-line]').innerText.includes('White louvered')", 5000, "the boot's card to name its register");
+
+    // Open the register from the card: it says which boot it is on, and Go to boot returns.
+    await s.eval("document.querySelector('[data-register-line] button').click()");
+    await s.waitFor("(document.querySelector('[data-register-line]')?.innerText || '').includes('On boot: Boot 4x12x7')", 5000, "the register's card to name its boot");
+    await s.eval("[...document.querySelectorAll('[data-register-line] button')].find((b) => b.textContent === 'Go to boot').click()");
+    await s.waitFor("(document.querySelector('.dw-itempanel h2')?.innerText || '').includes('Boot 4x12x7')", 5000, "the boot to be selected again");
+
+    // Rejecting the register switches its mark off (dashed grey).
+    await s.eval("document.querySelector('[data-register-line] button').click()");
+    await s.waitFor("(document.querySelector('[data-register-line]')?.innerText || '').includes('On boot')", 5000, "the register's card");
+    await s.eval("[...document.querySelectorAll('.dw-itempanel button')].find((b) => b.textContent.startsWith('Reject')).click()");
+    await s.waitFor("document.querySelector('.dw-dialog')", 5000, "the Reject dialog");
+    await s.eval("[...document.querySelectorAll('.dw-dialog-foot button')].find((b) => b.textContent === 'Reject').click()");
+    await wait(async () => (await state()).entities.some((e) => e.parentId && e.reviewStatus === "Rejected"), "the register to be rejected");
+    await new Promise((r) => setTimeout(r, 400));
+    if (await blueAt(210, 140)) throw new Error("A rejected register is still drawn as a counted one.");
+  });
+
   await step("a product is added on Setup, and another is added on the fly while correcting an item, which then uses it", async () => {
     const wait = async (fn, what) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Timed out waiting for ${what}`); };
     const fillDialog = (values) => s.eval(`(() => { const d = [...document.querySelectorAll('.dw-dialog')].pop(); const inputs = d.querySelectorAll('input.form-control'); const set = (i, v) => { inputs[i].value = v; inputs[i].dispatchEvent(new Event('input', { bubbles: true })); }; ${values}; })()`);

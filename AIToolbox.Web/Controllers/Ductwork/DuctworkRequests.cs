@@ -54,6 +54,8 @@ public sealed record EditEntityRequest(int ExpectedRevision, string? Reason, str
     double[][]? Path = null, int? PacksOverride = null, bool ClearPacksOverride = false, string? PackFlagAck = null, bool ClearPackFlagAck = false,
     long? JobProductId = null, bool ClearJobProduct = false, long? RunLayerId = null, bool ClearRunLayer = false, bool? AppliesToAllBuildingTypes = null, bool? SizeFollowsParent = null);
 
+public sealed record AttachRegistersRequest(Guid[]? BootIds, string? Finish, long? JobProductId);
+
 public sealed record SetReviewRequest(string? Status, int ExpectedRevision, string? Reason);
 
 public sealed record SetDispositionRequest(string? Disposition, int ExpectedRevision, string? Reason);

@@ -44,6 +44,28 @@ public class ReviewApiTests(DuctworkDatabase db) : IClassFixture<DuctworkDatabas
     private static int Revision(Reply reply) => reply["revision"].GetInt32();
 
     [Fact]
+    public async Task Registers_are_attached_to_every_boot_through_the_api_and_show_their_boot_in_the_list()
+    {
+        var (job, tab, token, items) = await JobWithItemsAsync();
+        var api = () => _h.ReviewApi(Editor, tab, token);
+
+        var made = await RunAsync(() => api().AttachRegisters(job, new AttachRegistersRequest(null, "White louvered", null), default));
+        Assert.Equal((200, 3, 0), (made.Status, made["added"].GetInt32(), made["alreadyHad"].GetInt32()));
+        Assert.Equal(0, (await RunAsync(() => api().AttachRegisters(job, new AttachRegistersRequest(null, "White louvered", null), default)))["added"].GetInt32());   // again: nothing new
+
+        // In the list a register carries its boot's public id and the boot's face as its size.
+        var list = await RunAsync(() => _h.JobsApi(Viewer).ListEntities(job, null, null, null, null, null, null, default));
+        var registers = list["items"].EnumerateArray().Where(e => e.GetProperty("type").GetString() == "Grille").ToList();
+        Assert.Equal(3, registers.Count);
+        Assert.All(registers, r => Assert.Contains(r.GetProperty("parentId").GetGuid(), items));
+        Assert.Contains("4x11", registers.Select(r => r.GetProperty("size").GetString()));
+
+        // Only an editor holding the lock may attach.
+        var viewer = await RunAsync(() => _h.ReviewApi(Viewer, NewTab(), token).AttachRegisters(job, new AttachRegistersRequest(null, null, null), default));
+        Assert.True(viewer.Status is 403 or 409);
+    }
+
+    [Fact]
     public async Task An_item_is_verified_rejected_and_its_history_is_readable_by_members()
     {
         var (job, tab, token, items) = await JobWithItemsAsync();

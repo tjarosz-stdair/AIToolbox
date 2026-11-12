@@ -250,6 +250,39 @@ public sealed class EntityReviewTests(SqlFixture db) : IClassFixture<SqlFixture>
         Assert.Equal(("14x8", false), (typed.Size, typed.SizeFollowsParent));
     }
 
+    [Fact]
+    public async Task Attaching_registers_makes_one_per_boot_can_be_run_again_and_leaves_rejected_boots_and_rejected_registers_alone()
+    {
+        var s = await JobWithItemsAsync(4);                                       // four boots
+        var rejectedBoot = s.Items[3];
+        await Review.SetReviewStatusAsync(rejectedBoot.EntityId, ReviewStatus.Rejected, rejectedBoot.Revision, "Not a boot", s.Token, Ctx(Editor));
+
+        var first = await Review.AttachRegistersAsync(s.Job.JobId, null, " White louvered ", null, s.Token, Ctx(Editor));
+        Assert.Equal((3, 0, 3), (first.Added, first.AlreadyHad, first.Considered));                 // the rejected boot is not considered
+        var registers = (await Entities.ListByJobAsync(s.Job.JobId)).Where(e => e.ParentEntityId is not null).ToList();
+        Assert.Equal(3, registers.Count);
+        Assert.All(registers, r => Assert.Equal(("Grille", "White louvered", true, ReviewStatus.Manual, ResolutionSource.UserAdded), (r.Type, r.Model, r.SizeFollowsParent, r.ReviewStatus, r.ResolutionSource)));
+        Assert.Equal(new[] { "4x11", "4x12", "4x13" }.Order(), registers.Select(r => r.Size!).Order());   // the boots are 4x11x7, 4x12x7, 4x13x7
+        Assert.Equal(1, await EventsAsync(s.Job.JobId, "entity.registers-attached"));           // one audit event for the whole batch
+
+        // Run again: nothing new. A register that was rejected means "no register on that boot", so it is not made again either.
+        var rejectedRegister = registers[0];
+        await Review.SetReviewStatusAsync(rejectedRegister.EntityId, ReviewStatus.Rejected, rejectedRegister.Revision, "None here", s.Token, Ctx(Editor));
+        var again = await Review.AttachRegistersAsync(s.Job.JobId, null, "White louvered", null, s.Token, Ctx(Editor));
+        Assert.Equal((0, 3, 3), (again.Added, again.AlreadyHad, again.Considered));
+
+        // A boot found later gets one the next time; named boots work too.
+        var late = await Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Boot", Size = "6x10x7" }, s.Token, Ctx(Editor));
+        var third = await Review.AttachRegistersAsync(s.Job.JobId, null, "White louvered", null, s.Token, Ctx(Editor));
+        Assert.Equal((1, 3, 4), (third.Added, third.AlreadyHad, third.Considered));
+        var named = await Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Boot", Size = "6x12x7" }, s.Token, Ctx(Editor));
+        var one = await Review.AttachRegistersAsync(s.Job.JobId, [named.PublicId], null, null, s.Token, Ctx(Editor));
+        Assert.Equal(1, one.Added);
+
+        // Only someone holding the edit lock can do it.
+        await Assert.ThrowsAnyAsync<Exception>(() => Review.AttachRegistersAsync(s.Job.JobId, null, null, null, s.Token, Ctx(Viewer)));
+    }
+
     // ---- edits
 
     [Fact]

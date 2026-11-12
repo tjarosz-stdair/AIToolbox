@@ -980,3 +980,27 @@ test("the building-type choice can be one type, all of them or neither, and 'all
   const nodes = m.buildTree([riser, boot], types);
   assert.deepEqual(nodes.map((n) => n.label).sort(), ["All building types", "Capewood"]);
 });
+
+// ------------------------------------------------------------------ registers on boots
+import * as rg from "../../AIToolbox.Web/wwwroot/js/ductwork/registers.js";
+
+test("registers belong to their boots: which boots have none, what mark each shows, and what its row says", () => {
+  const boot = (id, extra = {}) => ({ publicId: id, type: "Boot", size: "12x10x7", reviewStatus: "Proposed", disposition: "Included", ...extra });
+  const reg = (id, parent, extra = {}) => ({ publicId: id, type: "Grille", size: "12x10", parentId: parent, reviewStatus: "Manual", disposition: "Included", ...extra });
+  const all = [boot("b1"), boot("b2"), boot("b3", { reviewStatus: "Rejected" }), boot("b4"), { publicId: "f1", type: "Fan" }, reg("r1", "b1"), reg("r4", "b4", { reviewStatus: "Rejected" })];
+
+  assert.equal(rg.isBoot(all[0]), true);
+  assert.equal(rg.isBoot(all[4]), false);
+  assert.equal(rg.isBoot(reg("r", "b1")), false);                               // a register is never a boot
+  // b2 is the only live boot with no register; b3 is rejected; b4's register is rejected, which means "none here, on purpose".
+  assert.deepEqual(rg.bootsWithoutRegister(all).map((e) => e.publicId), ["b2"]);
+
+  const by = rg.registersByBoot(all);
+  assert.deepEqual(rg.marksFor(all[0], by), [{ off: false }]);
+  assert.deepEqual(rg.marksFor(all[3], by), [{ off: true }]);                    // switched off: drawn dashed grey
+  assert.deepEqual(rg.marksFor(all[1], by), []);
+  assert.deepEqual([rg.noteFor(all[0], by), rg.noteFor(all[3], by), rg.noteFor(all[1], by)], ["register", "register off", "no register"]);
+  assert.equal(rg.isCounted(reg("x", "b1", { disposition: "Excluded" })), false);
+  assert.equal(rg.bootLabel(all[0]), "Boot 12x10x7");
+  assert.equal(rg.bootLabel(undefined), "its boot");
+});

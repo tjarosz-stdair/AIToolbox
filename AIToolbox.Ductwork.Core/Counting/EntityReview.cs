@@ -446,6 +446,85 @@ public sealed class EntityReviewRepository
         }, editToken, requires: JobCapability.Edit);
     }
 
+    // ------------------------------------------------------------------ registers on boots
+
+    /// <summary>What an attach did: how many registers were made, and how many boots were left alone because they already have one (a rejected register counts: that boot has none on purpose).</summary>
+    public sealed record RegisterAttachResult(int Added, int AlreadyHad, int Considered);
+
+    /// <summary>
+    /// Attaches a register grille to boots: to the boots named, or (when none are named) to every boot of the job that is not rejected. A boot that already has a register,
+    /// whatever its state, is left alone, so this can be run again after more boots are found. Each register is a revision-tracked item of its own with its size following
+    /// its boot, and the whole thing is one audit event.
+    /// </summary>
+    public async Task<RegisterAttachResult> AttachRegistersAsync(long jobId, IReadOnlyList<Guid>? bootIds, string? finish, long? productId, EditToken editToken, AuditContext context, CancellationToken cancellationToken = default)
+    {
+        RequirePerson(context, "attach registers");
+        var producerId = await EnsureManualProducerAsync(context.ActorEmail!, cancellationToken);
+
+        return await JobTxn.RunAsync(_open, jobId, context, cancellationToken, async t =>
+        {
+            t.RequireEditable();
+            if (productId is { } wanted) { await RequireOnJobAsync(t, "JobProduct", "ProductId", wanted, "product"); await RequireProductFitsAsync(t, wanted, QuantityUnit.EA); }
+
+            // The boots to look at. Named ones can be any item that is not itself attached; with none named, every live boot.
+            var where = bootIds is { Count: > 0 }
+                ? "WHERE JobId = @j AND ParentEntityId IS NULL AND PublicId IN (" + string.Join(",", bootIds.Distinct().Select(g => "'" + g.ToString("D") + "'")) + ")"
+                : "WHERE JobId = @j AND ParentEntityId IS NULL AND Type = 'Boot' AND ReviewStatus <> 'Rejected'";
+            if (bootIds is { Count: > MaxBulk }) throw new JobRuleViolationException($"At most {MaxBulk:N0} boots can be changed at once.");
+            var boots = new List<(long Id, Guid PublicId)>();
+            await using (var find = t.Connection.CreateCommand())
+            {
+                find.Transaction = t.Transaction;
+                find.CommandText = $"SELECT EntityId, PublicId FROM ductwork.Entity WITH (UPDLOCK, ROWLOCK) {where} ORDER BY EntityId;";
+                find.Parameters.AddWithValue("@j", jobId);
+                await using var reader = await find.ExecuteReaderAsync(t.Token);
+                while (await reader.ReadAsync(t.Token)) boots.Add((reader.GetInt64(0), reader.GetGuid(1)));
+            }
+
+            if (boots.Count > MaxBulk) throw new JobRuleViolationException($"This job has more than {MaxBulk:N0} boots. Attach registers to some of them at a time.");
+            var haveOne = new HashSet<long>();
+            if (boots.Count > 0)
+            {
+                await using var kids = t.Connection.CreateCommand();
+                kids.Transaction = t.Transaction;
+                kids.CommandText = $"SELECT DISTINCT ParentEntityId FROM ductwork.Entity WHERE JobId = @j AND ParentEntityId IN ({string.Join(",", boots.Select(b => b.Id))});";
+                kids.Parameters.AddWithValue("@j", jobId);
+                await using var reader = await kids.ExecuteReaderAsync(t.Token);
+                while (await reader.ReadAsync(t.Token)) haveOne.Add(reader.GetInt64(0));
+            }
+
+            var taskId = await ManualTaskAsync(t, producerId, context.ActorEmail!);
+            var text = Clean(finish, 100);
+            var added = 0;
+            foreach (var boot in boots.Where(b => !haveOne.Contains(b.Id)))
+            {
+                await using var insert = t.Connection.CreateCommand();
+                insert.Transaction = t.Transaction;
+                insert.CommandText =
+                    """
+                    INSERT INTO ductwork.Entity (JobId, ProducerId, ProcessingTaskId, DetectionId, Type, Model, Quantity, Unit, Method, Family, Confidence, SurfacedAs, ReviewLevelAtCreation,
+                        ReviewStatus, Disposition, ResolutionSource, JobProductId, ParentEntityId, SizeFollowsParent, Evidence)
+                    OUTPUT INSERTED.EntityId
+                    VALUES (@j, @p, @task, @det, 'Grille', @model, 1, 'EA', 'Manual', NULL, 1, 'Batch', @level, 'Manual', 'Included', 'UserAdded', @product, @parent, 1, 'A register on this boot');
+                    """;
+                insert.Parameters.AddWithValue("@j", jobId); insert.Parameters.AddWithValue("@p", producerId); insert.Parameters.AddWithValue("@task", taskId);
+                insert.Parameters.AddWithValue("@det", "manual-" + Guid.NewGuid().ToString("N")); insert.Parameters.AddWithValue("@model", (object?)text ?? DBNull.Value);
+                insert.Parameters.AddWithValue("@level", t.Job.ReviewLevel.ToString()); insert.Parameters.AddWithValue("@product", (object?)productId ?? DBNull.Value);
+                insert.Parameters.AddWithValue("@parent", boot.Id);
+                var id = Convert.ToInt64(await insert.ExecuteScalarAsync(t.Token), CultureInfo.InvariantCulture);
+                var created = (await ReadAsync(t.Connection, t.Transaction, "WHERE EntityId = @id", t.Token, ("@id", id)))!;
+                await JobRepository.ExecAsync(t.Connection, t.Transaction,
+                    "INSERT INTO ductwork.EntityRevision (JobId, EntityId, RevisionNo, Action, ChangedBy, AfterJson) VALUES (@j, @e, 1, 'Added', @by, @after);", t.Token,
+                    ("@j", jobId), ("@e", id), ("@by", JobRepository.Actor(context)), ("@after", JsonSerializer.Serialize(StateOf(created), StateJson)));
+                added++;
+            }
+
+            await t.AuditAtCurrentVersionAsync(new AuditEntry("review", "entity.registers-attached", $"Attached a register to {added} boot(s); {haveOne.Count} already had one.", "Job", t.Job.PublicId.ToString("D"), null,
+                JobRepository.Json(new() { ["added"] = added, ["alreadyHad"] = haveOne.Count, ["considered"] = boots.Count, ["finish"] = text, ["productId"] = productId })));
+            return new RegisterAttachResult(added, haveOne.Count, boots.Count);
+        }, editToken, requires: JobCapability.Edit);
+    }
+
     // ------------------------------------------------------------------ undo
 
     /// <summary>Takes back the latest change to an item by restoring what it was before. The undo is itself a revision, so it can be undone too.</summary>

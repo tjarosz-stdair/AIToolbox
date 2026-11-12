@@ -14,6 +14,7 @@ import { applyHidden, describeLayers, loadHidden, saveHidden, setLayer } from ".
 import { productSelect, chosenProductId } from "./products-ui.js";
 import { packLabel } from "./products-model.js";
 import * as rl from "./run-layers.js";
+import * as reg from "./registers.js";
 
 const UNITS = ["EA", "LF", "SF"];
 
@@ -176,9 +177,11 @@ export async function render(container, ctx) {
   const viewerItems = () => {
     const sheet = currentSheet();
     if (!sheet) return [];
-    return model.entitiesForSheet(filtered(), sheet).filter((e) => e.box && rl.isShown(e, st.hiddenRunLayers)).map((e) => ({
+    const byBoot = reg.registersByBoot(st.entities);
+    return model.entitiesForSheet(filtered(), sheet).filter((e) => e.box && !e.parentId && rl.isShown(e, st.hiddenRunLayers)).map((e) => ({
       id: e.publicId, box: e.box, path: e.path || null, color: rl.colorOf(st.runLayers, e), status: model.statusKey(e), dashed: e.disposition === "TBD" || e.disposition === "Excluded" || e.disposition === "FactoryFurnished",
-      label: e.path ? `${e.type}${e.size ? " " + e.size : ""} ${fmtQty(e.quantity)} ft` : `${e.type}${e.size ? " " + e.size : ""}`,
+      registers: reg.isBoot(e) ? reg.marksFor(e, byBoot) : null,
+      label: e.path ? `${e.type}${e.size ? " " + e.size : ""} ${fmtQty(e.quantity)} ft` : `${e.type}${e.size ? " " + e.size : ""}${reg.isBoot(e) && byBoot.has(e.publicId) ? " + register" : ""}`,
       tip: `${model.itemLabel(e)} · ${e.reviewStatus}${e.disposition !== "Included" ? " · " + titleCase(e.disposition) : ""} · ${pct(e.confidence)}`
     }));
   };
@@ -292,23 +295,25 @@ export async function render(container, ctx) {
   const editItem = async (entity) => {
     const f = {
       type: h("input", { class: "form-control", value: entity.type, maxlength: 100 }),
-      size: h("input", { class: "form-control", value: entity.size || "", maxlength: 100 }),
+      size: h("input", { class: "form-control", value: entity.size || "", maxlength: 100, disabled: Boolean(entity.parentId && entity.sizeFollowsParent) }),
+      follow: h("input", { type: "checkbox", class: "form-check-input", checked: Boolean(entity.sizeFollowsParent) }),
       tag: h("input", { class: "form-control", value: entity.tag || "", maxlength: 100 }),
-      quantity: h("input", { class: "form-control", type: "number", min: "0", step: "any", value: entity.quantity, disabled: Boolean(entity.path), title: entity.path ? "Measured from the line. Use Trace again to change it." : "" }),
+      quantity: h("input", { class: "form-control", type: "number", min: "0", step: "any", value: entity.quantity, disabled: Boolean(entity.path || entity.parentId), title: entity.path ? "Measured from the line. Use Trace again to change it." : "" }),
       unit: select(UNITS, entity.unit, { disabled: Boolean(entity.path) }),
       category: h("input", { class: "form-control", value: entity.category || "", maxlength: 100 }),
       manufacturer: h("input", { class: "form-control", value: entity.manufacturer || "", maxlength: 100 }),
       model: h("input", { class: "form-control", value: entity.model || "", maxlength: 100 }),
       partCode: h("input", { class: "form-control", value: entity.customerPartCode || "", maxlength: 100 }),
-      building: select(model.buildingOptions(st.types), model.buildingValue(entity)),
+      building: select(model.buildingOptions(st.types), model.buildingValue(entity), { disabled: Boolean(entity.parentId) }),
       product: productSelect(ctx, st.products, entity.unit, entity.jobProductId ?? null),
       layer: select(rl.layerOptions(st.runLayers, null), entity.runLayerId ?? ""),
       reason: h("input", { class: "form-control", maxlength: 400, placeholder: "Optional note on why" })
     };
+    f.follow.addEventListener("change", () => { f.size.disabled = f.follow.checked; });
     const result = await dialog({
       title: "Correct this item", wide: true,
-      body: h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size), field("Tag", f.tag), field("Quantity", f.quantity), field("Unit", f.unit), field("Building type", f.building, "All building types counts it once in every building type, times each one's multiplier."),
-        field("Category", f.category), field("Manufacturer", f.manufacturer), field("Model", f.model), field("Part code", f.partCode), field("Product", f.product, "What it is bought as. Packs are worked out from it on the Count sheet."), field("Layer", f.layer, "A colour group for the sheet. It only changes how the item looks there, never the count. Make new layers from the Layers button."), field("Note", f.reason)),
+      body: h("div", { class: "dw-formgrid" }, field("Type", f.type), field("Size", f.size, entity.parentId ? h("label", { class: "form-check small" }, f.follow, " Size follows its boot (the boot's face)") : null), field("Tag", f.tag), field("Quantity", f.quantity, entity.parentId ? "One for each boot." : null), field("Unit", f.unit), field("Building type", f.building, entity.parentId ? "A register is in the same building types as its boot." : "All building types counts it once in every building type, times each one's multiplier."),
+        field("Category", f.category), field("Manufacturer", f.manufacturer), field("Model", f.model, entity.parentId ? "For a register, its finish: for example White louvered." : null), field("Part code", f.partCode), field("Product", f.product, "What it is bought as. Packs are worked out from it on the Count sheet."), field("Layer", f.layer, "A colour group for the sheet. It only changes how the item looks there, never the count. Make new layers from the Layers button."), field("Note", f.reason)),
       actions: [{ label: "Cancel" }, { label: "Save", kind: "primary", validate: () => (!f.type.value.trim() ? "An item needs a type." : Number(f.quantity.value) < 0 ? "A quantity cannot be negative." : null) }]
     });
     if (result !== "Save") return;
@@ -321,6 +326,13 @@ export async function render(container, ctx) {
       model: f.model.value, customerPartCode: f.partCode.value, quantity: Number(f.quantity.value), unit: f.unit.value, buildingTypeId: bt, appliesToAllBuildingTypes: where.appliesToAllBuildingTypes, clearBuildingType: bt === null && !where.appliesToAllBuildingTypes && entity.buildingTypeId != null,
       viewId: null, clearSheetView: false, jobProductId: chosenProductId(f.product), clearJobProduct: chosenProductId(f.product) === null && entity.jobProductId != null, ...layerChange
     };
+    if (entity.parentId) {
+      // A register is where its boot is and counts once per boot: those are not sent. Its size is sent only when it does not follow the boot.
+      for (const key of ["buildingTypeId", "appliesToAllBuildingTypes", "clearBuildingType", "quantity"]) delete body[key];
+      body.sizeFollowsParent = f.follow.checked;
+      if (f.follow.checked) delete body.size;
+    }
+
     const updated = await ctx.edit(() => ctx.api.patch(`/jobs/${ctx.jobId}/entities/${entity.publicId}`, body));
     if (updated) { applyUpdated(updated); if (Object.keys(layerChange).length) await reloadRunLayers(); }
   };
@@ -351,6 +363,31 @@ export async function render(container, ctx) {
       toast(`That did not work: ${error?.message || error}`, "error", 9000);
       if (ev.tool === "trace") st.viewer.resumeTrace(ev.points);
     }
+  };
+
+  /** Attaches a register grille to one boot, or (no boot given) to every boot of the job that has none. */
+  const attachRegisters = async (boot = null) => {
+    const targets = boot ? [boot] : reg.bootsWithoutRegister(st.entities);
+    if (!targets.length) { toast("Every boot already has a register.", "info"); return; }
+    const finish = h("input", { class: "form-control", maxlength: 100, placeholder: "For example White louvered", value: st.lastFinish || "" });
+    const product = productSelect(ctx, st.products, "EA", null);
+    const result = await dialog({
+      title: boot ? "Attach a register to this boot" : "Add registers to boots",
+      body: h("div", { class: "dw-formgrid" },
+        h("p", { class: "w-100 small" }, boot
+          ? `A register grille goes on ${reg.bootLabel(boot)}. Its size is the boot's face, so a 12x10x7 boot gets a 12x10 register.`
+          : `A register grille is attached to every boot that has none (${targets.length} found). Its size is the boot's face, so a 12x10x7 boot gets a 12x10 register. Boots that already have a register, and rejected boots, are left alone.`),
+        field("Finish", finish, "For example White louvered. It shows on the count sheet with the grille."), field("Product", product, "Optional. What the register is bought as.")),
+      actions: [{ label: "Cancel" }, { label: boot ? "Attach register" : `Add ${targets.length} register${targets.length === 1 ? "" : "s"}`, kind: "primary" }]
+    });
+    if (!result || result === "Cancel") return;
+    st.lastFinish = finish.value.trim();
+    const done = await ctx.edit(() => ctx.api.post(`/jobs/${ctx.jobId}/registers/attach`, { bootIds: boot ? [boot.publicId] : null, finish: st.lastFinish || null, jobProductId: chosenProductId(product) }));
+    if (!done) return;
+    toast(done.added ? `Attached ${done.added} register${done.added === 1 ? "" : "s"}.` : "Nothing to add: every boot already has a register.", "success", 4000);
+    ctx.invalidate("entities");
+    setEntities((await ctx.entities(true)) || st.entities);
+    paintAll();
   };
 
   const addItemDialog = async (sheet, point) => {
@@ -700,8 +737,15 @@ export async function render(container, ctx) {
 
   function paintTree() {
     clear(els.tree);
+    // Most boots have a register grille the drawing never shows: say how many boots have none, with the way to attach them.
+    const unregistered = reg.bootsWithoutRegister(st.entities).length;
+    if (unregistered) put(els.tree, h("div", { class: "dw-regnudge small p-2 border-bottom", dataset: { registerNudge: "" } },
+      h("span", { class: "text-warning-emphasis" }, `${unregistered} boot${unregistered === 1 ? " has" : "s have"} no register. `),
+      h("button", { class: "btn btn-outline-secondary btn-sm", type: "button", disabled: !ctx.canChange, dataset: { addRegisters: "" }, title: "Attach a register grille to every boot that has none", onclick: () => attachRegisters() }, "Add registers to boots…")));
     const list = visibleEntities();
     const tree = model.buildTree(list, st.types);
+    const byBoot = reg.registersByBoot(st.entities);
+    const byId = new Map(st.entities.map((x) => [x.publicId, x]));
     if (!tree.length) { put(els.tree, h("p", { class: "text-muted small p-2" }, "Nothing matches the filters.")); return; }
 
     for (const bt of tree) {
@@ -722,7 +766,7 @@ export async function render(container, ctx) {
           put(els.tree, h("div", { class: `dw-node dw-node-i${e.publicId === st.selectedId ? " dw-selected" : ""}`, role: "button", tabindex: 0, dataset: { id: e.publicId },
             onclick: () => selectItem(e.publicId, { focus: true }), onkeydown: (ev) => { if (ev.key === "Enter") selectItem(e.publicId, { focus: true }); } },
           h("input", { type: "checkbox", class: "form-check-input", checked: st.selection.has(e.publicId), "aria-label": "Choose item", onclick: (ev) => ev.stopPropagation(), onchange: (ev) => { ev.target.checked ? st.selection.add(e.publicId) : st.selection.delete(e.publicId); paintToolbarCount(); } }),
-          h("span", { class: `dw-dot dw-dot-${model.statusKey(e)}`, style: rl.colorOf(st.runLayers, e) ? { background: rl.colorOf(st.runLayers, e) } : null }), h("span", { class: "dw-itemtext" }, `${fmtQty(e.quantity)} × ${e.sheetViewRef || "?"}`), h("span", { class: "dw-count" }, pct(e.confidence)),
+          h("span", { class: `dw-dot dw-dot-${model.statusKey(e)}`, style: rl.colorOf(st.runLayers, e) ? { background: rl.colorOf(st.runLayers, e) } : null }), h("span", { class: "dw-itemtext" }, e.parentId ? `register on ${reg.bootLabel(byId.get(e.parentId))}` : `${fmtQty(e.quantity)} × ${e.sheetViewRef || "?"}${reg.isBoot(e) ? " · " + reg.noteFor(e, byBoot) : ""}`), h("span", { class: "dw-count" }, pct(e.confidence)),
           e.disposition !== "Included" ? badge(titleCase(e.disposition), "light") : null));
         }
 
@@ -756,6 +800,23 @@ export async function render(container, ctx) {
         h("div", { class: "text-muted small" }, `${fmtQty(e.quantity)} ${e.unit} · ${typeName || "no building type"} · ${sheet?.sheetNumber || e.sheetViewRef || "no sheet"}`),
         confidence,
         (() => { const l = rl.layerOf(st.runLayers, e); return l || e.path ? h("div", { class: "small mt-1", dataset: { layerLine: "" } }, "Layer: ", l ? [h("span", { class: "dw-swatch", style: { background: l.color } }), ` ${l.name}`] : "none") : null; })(),
+        (() => {
+          if (e.parentId) {
+            const boot = st.entities.find((x) => x.publicId === e.parentId);
+            return h("div", { class: "small mt-1", dataset: { registerLine: "" } }, "On boot: ", reg.bootLabel(boot), " ",
+              h("button", { class: "btn btn-link btn-sm p-0 align-baseline", type: "button", onclick: () => selectItem(e.parentId, { focus: true }) }, "Go to boot"));
+          }
+
+          if (!reg.isBoot(e)) return null;
+          const kids = reg.registersByBoot(st.entities).get(e.publicId) || [];
+          if (!kids.length) {
+            return h("div", { class: "small mt-1", dataset: { registerLine: "" } }, h("span", { class: "text-warning-emphasis" }, "No register on this boot. "),
+              h("button", { class: "btn btn-link btn-sm p-0 align-baseline", type: "button", disabled: !can, onclick: () => attachRegisters(e) }, "Attach register…"));
+          }
+
+          return h("div", { class: "small mt-1", dataset: { registerLine: "" } }, "Register: ", kids.map((k) => h("button", { class: "btn btn-link btn-sm p-0 align-baseline me-2", type: "button", onclick: () => selectItem(k.publicId, { focus: true }) },
+            `${k.type} ${k.size || ""}${k.model ? " · " + k.model : ""}${reg.isCounted(k) ? "" : " (not counted)"}`)));
+        })(),
         e.jobProductId != null ? h("div", { class: "small mt-1", dataset: { productLine: "" } }, "Product: ", (() => { const p = st.products.find((x) => x.productId === e.jobProductId); return p ? `${p.name} (${packLabel(p)})` : "no longer on the list"; })()) : null,
         e.path ? h("div", { class: "small mt-1", dataset: { runLength: "" } }, h("strong", {}, `${fmtQty(e.quantity)} ft`), ` measured along ${e.path.length} points at the scale of its view. `,
           h("button", { class: "btn btn-link btn-sm p-0 align-baseline", type: "button", disabled: !can, onclick: () => retraceRun(e) }, "Trace again")) : null,

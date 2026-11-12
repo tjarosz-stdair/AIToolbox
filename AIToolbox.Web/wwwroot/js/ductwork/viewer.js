@@ -315,6 +315,26 @@ export class SheetViewer {
       ctx.strokeRect(x - 2, y - 2, w + 4, hh + 4);
     }
 
+    // A register on this boot: a small grille mark (a square with louvres) at its lower-right corner, solid blue when it counts, dashed grey when it is switched off.
+    // The mark is bigger than a box this small so it is always there to see.
+    if (Array.isArray(item.registers)) {
+      const g = 13;
+      item.registers.forEach((mark, i) => {
+        const gx = x + w - g * (i + 1) + 3 - i * 2;
+        const gy = y + hh - g + 3;
+        const tone = mark.off ? "#9ca3af" : "#2563eb";
+        ctx.setLineDash(mark.off ? [2, 2] : []);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(gx, gy, g, g);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = tone;
+        ctx.strokeRect(gx, gy, g, g);
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
+        for (let k = 1; k <= 3; k++) { const ly = gy + (g * k) / 4; ctx.beginPath(); ctx.moveTo(gx + 2, ly); ctx.lineTo(gx + g - 2, ly); ctx.stroke(); }
+      });
+    }
+
     // A label once there is room for it.
     if (item.label && (selected || this.view.scale > 0.6) && w > 20) {
       ctx.setLineDash([]);

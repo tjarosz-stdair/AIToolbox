@@ -330,6 +330,22 @@ export function startServer(state = createState()) {
     if (method === "POST" && route === "/jobs/1/undo") { const e = state.entities.find((x) => x.revision > 1) || state.entities[0]; return json(res, 200, bump(e, { reviewStatus: "Proposed" })); }
     if (method === "PATCH" && (r = m(/^\/jobs\/1\/entities\/([^/]+)$/))) { const e = entity(r[1]); const b = bodyJson(); const run = b.path ? runFields(b.path, b.viewId || e.viewId) : {}; return json(res, 200, bump(e, { size: b.size ?? e.size, quantity: b.quantity ?? e.quantity, ...(b.jobProductId != null ? { jobProductId: b.jobProductId } : {}), ...(b.runLayerId != null ? { runLayerId: b.runLayerId } : {}), ...(b.clearRunLayer ? { runLayerId: null } : {}), ...(b.appliesToAllBuildingTypes === true ? { appliesToAllBuildingTypes: true, buildingTypeId: null } : b.buildingTypeId != null ? { appliesToAllBuildingTypes: false, buildingTypeId: b.buildingTypeId } : b.appliesToAllBuildingTypes === false ? { appliesToAllBuildingTypes: false } : {}), ...(b.clearJobProduct ? { jobProductId: null } : {}),
       ...(b.packsOverride != null ? { packsOverride: b.packsOverride } : {}), ...(b.clearPacksOverride ? { packsOverride: null } : {}), ...(b.packFlagAck != null ? { packFlagAck: b.packFlagAck } : {}), ...(b.clearPackFlagAck ? { packFlagAck: null } : {}), ...(b.path ? { path: b.path, quantity: run.quantity, box: { x0: run.box[0], y0: run.box[1], x1: run.box[2], y1: run.box[3] } } : {}) })); }
+    // Registers on boots: one grille per boot that has none, its size the boot's face. A boot that already has one (of any state) is left alone.
+    if (method === "POST" && route === "/jobs/1/registers/attach") {
+      const b = bodyJson();
+      const boots = state.entities.filter((e) => !e.parentId && (b.bootIds?.length ? b.bootIds.includes(e.publicId) : e.type === "Boot" && e.reviewStatus !== "Rejected"));
+      let added = 0, had = 0;
+      for (const boot of boots) {
+        if (state.entities.some((x) => x.parentId === boot.publicId)) { had++; continue; }
+        const parts = (boot.size || "").split("x");
+        state.entities.push({ ...boot, entityId: state.nextEntity, publicId: `e${state.nextEntity++}`, type: "Grille", size: parts.length >= 3 ? `${parts[0]}x${parts[1]}` : boot.size, tag: null, model: b.finish || null,
+          parentId: boot.publicId, sizeFollowsParent: true, reviewStatus: "Manual", resolutionSource: "UserAdded", method: "Manual", family: null, confidence: 1, revision: 1, jobProductId: b.jobProductId ?? null, runLayerId: null, evidence: "A register on this boot" });
+        added++;
+      }
+
+      return json(res, 200, { added, alreadyHad: had, considered: boots.length });
+    }
+
     if (method === "POST" && route === "/jobs/1/entities") {
       const b = bodyJson();
       if (b.path) Object.assign(b, runFields(b.path, b.viewId));

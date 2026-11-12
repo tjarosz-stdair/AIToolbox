@@ -78,6 +78,15 @@ public sealed class DuctworkReviewController(JobRepository jobs, EditLockService
         return Json(await review.EditAsync(item.EntityId, edit, request.ExpectedRevision, request.Reason, token, audit, ct));
     }
 
+    /// <summary>Attaches a register grille to the boots named, or to every boot of the job when none are named. Boots that already have a register are left alone.</summary>
+    [HttpPost("registers/attach")]
+    public async Task<IActionResult> AttachRegisters(long jobId, [FromBody] AttachRegistersRequest request, CancellationToken ct)
+    {
+        var audit = Audit();
+        var token = await locks.ResolveTokenAsync(jobId, FencingToken(), audit, ct);
+        return Json(await review.AttachRegistersAsync(jobId, request.BootIds, request.Finish, request.JobProductId, token, audit, ct));
+    }
+
     /// <summary>A person adds an item the detector missed.</summary>
     [HttpPost("entities")]
     public async Task<IActionResult> Add(long jobId, [FromBody] AddEntityRequest request, CancellationToken ct)

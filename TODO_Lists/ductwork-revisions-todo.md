@@ -103,6 +103,14 @@ Design point to settle with the end user: because out-of-scope sheets are hidden
 - Layers only change how runs look. They never change a count, a subtotal or a report. Hiding a layer hides its runs on the sheet only.
 - Not done: bulk-move several selected runs to a layer; showing layer names on the reports; a layer for items that are not runs.
 
+## 3d. Registers on boots (migrations 0021, 0022)
+
+- 0021: an item can apply to **all building types** (`Entity.AppliesToAllBuildingTypes`): counted once in each type's block times that type's multiplier; unconfirmed multiplier keeps it TBD.
+- 0022: an item can be **attached to a parent** (`ParentEntityId`, `SizeFollowsParent`). A register grille is an ordinary item attached to its boot; it keeps its own type, finish (stored in Model), product, layer and review state and takes the boot's place, building types, quantity multiple, counted-or-not state and (when it follows) the boot face as its size **at read time** (`Counting/Registers.cs`, applied in `EntityRepository.ListAsync`; edit paths read raw rows).
+- One button (tree pane) attaches a register to every live boot that has none (`POST registers/attach`, idempotent, one audit event); a boot card can attach one to a single boot. "No register on this boot" = reject its register (the boot then counts as having one on purpose).
+- On the sheet a register is a small grille mark on its boot (solid blue counted, dashed grey off); the boot's tree row and card say whether it has one. Registers are not boxes of their own.
+- Limits: re-running detection adds boots again (existing behaviour) so run the button again; a register's quantity is one per boot (not editable in Correct).
+
 ## 4. Not to be touched meanwhile
 
 - The Lex plan set stays the untouched holdout: never used for gold, evaluation or tuning.
