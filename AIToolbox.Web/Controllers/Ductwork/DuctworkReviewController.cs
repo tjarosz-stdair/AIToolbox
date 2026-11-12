@@ -73,7 +73,7 @@ public sealed class DuctworkReviewController(JobRepository jobs, EditLockService
             BuildingTypeId = request.BuildingTypeId, ClearBuildingType = request.ClearBuildingType, SheetViewId = await ViewIdAsync(jobId, request.ViewId, ct), ClearSheetView = request.ClearSheetView,
             Path = request.Path, PacksOverride = request.PacksOverride, ClearPacksOverride = request.ClearPacksOverride, PackFlagAck = request.PackFlagAck, ClearPackFlagAck = request.ClearPackFlagAck,
             JobProductId = request.JobProductId, ClearJobProduct = request.ClearJobProduct, RunLayerId = request.RunLayerId, ClearRunLayer = request.ClearRunLayer,
-            AppliesToAllBuildingTypes = request.AppliesToAllBuildingTypes
+            AppliesToAllBuildingTypes = request.AppliesToAllBuildingTypes, SizeFollowsParent = request.SizeFollowsParent
         };
         return Json(await review.EditAsync(item.EntityId, edit, request.ExpectedRevision, request.Reason, token, audit, ct));
     }

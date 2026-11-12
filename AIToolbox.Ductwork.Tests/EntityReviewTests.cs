@@ -214,6 +214,42 @@ public sealed class EntityReviewTests(SqlFixture db) : IClassFixture<SqlFixture>
         await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Dryer vent", AppliesToAllBuildingTypes = true, BuildingTypeId = type.BuildingTypeId }, s.Token, Ctx(Editor)));
     }
 
+    // ---- a register attached to a boot
+
+    [Fact]
+    public async Task A_register_is_attached_to_a_boot_follows_it_when_listed_and_the_rules_about_parents_hold()
+    {
+        var s = await JobWithItemsAsync();
+        var boot = s.Items[0];                                                   // Boot 4x11x7
+        var reg = await Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Grille", Model = "White louvered", ParentEntityId = boot.EntityId, SizeFollowsParent = true }, s.Token, Ctx(Editor));
+        Assert.Equal((boot.EntityId, true), (reg.ParentEntityId, reg.SizeFollowsParent));
+
+        // Listed, it is where its boot is, with the boot's face as its size, and it knows its boot's public id.
+        var listed = (await Entities.ListByJobAsync(s.Job.JobId)).Single(e => e.EntityId == reg.EntityId);
+        Assert.Equal(("4x11", boot.PublicId, boot.SheetViewRef), (listed.Size, listed.ParentPublicId, listed.SheetViewRef));
+        Assert.Equal(boot.Box, listed.Box);
+
+        // A page that holds the register but not its boot still resolves it.
+        var page = await Entities.ListByJobAsync(s.Job.JobId, new EntityFilter { AfterEntityId = boot.EntityId + 1 });
+        Assert.Equal("4x11", page.Single(e => e.EntityId == reg.EntityId).Size);
+
+        // Rejecting the boot takes its register out of the count; the register's own row is untouched.
+        await Review.SetReviewStatusAsync(boot.EntityId, ReviewStatus.Rejected, boot.Revision, "Not a boot", s.Token, Ctx(Editor));
+        Assert.Equal(ReviewStatus.Rejected, (await Entities.ListByJobAsync(s.Job.JobId)).Single(e => e.EntityId == reg.EntityId).ReviewStatus);
+        Assert.Equal("Manual", await db.ScalarAsync<string>("SELECT ReviewStatus FROM ductwork.Entity WHERE EntityId = @e;", ("@e", reg.EntityId)));
+
+        // An attached item cannot be attached to another attached item, nor to an item of another job, and only an attached item can follow a size.
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Grille", ParentEntityId = reg.EntityId }, s.Token, Ctx(Editor)));
+        var other = await JobWithItemsAsync(1);
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Grille", ParentEntityId = other.Items[0].EntityId }, s.Token, Ctx(Editor)));
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.AddAsync(s.Job.JobId, new NewManualEntity { Type = "Grille", SizeFollowsParent = true }, s.Token, Ctx(Editor)));
+        await Assert.ThrowsAsync<JobRuleViolationException>(() => Review.EditAsync(s.Items[1].EntityId, new EntityEdit { SizeFollowsParent = true }, s.Items[1].Revision, null, s.Token, Ctx(Editor)));
+
+        // Turning "follows" off keeps the size the register has, and is an ordinary revision.
+        var typed = await Review.EditAsync(reg.EntityId, new EntityEdit { Size = "14x8", SizeFollowsParent = false }, reg.Revision, null, s.Token, Ctx(Editor));
+        Assert.Equal(("14x8", false), (typed.Size, typed.SizeFollowsParent));
+    }
+
     // ---- edits
 
     [Fact]

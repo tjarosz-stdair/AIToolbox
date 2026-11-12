@@ -43,7 +43,7 @@ internal static class ArchiveSchema
         D("Sheet", "SheetId", [new("RevisionId", "DrawingSetRevision"), new("SourceFileId", "SourceFile"), new("DuplicateOfSheetId", "Sheet"), new("ProcessingTaskId", "ProcessingTask")], self: "DuplicateOfSheetId"),
         D("SheetView", "SheetViewId", [new("SheetId", "Sheet"), new("BuildingTypeId", "BuildingType")]),
         D("SheetRegion", "SheetRegionId", [new("SheetId", "Sheet")]),
-        D("Entity", "EntityId", [new("BuildingTypeId", "BuildingType"), new("ProducerId", "Producer"), new("ProcessingTaskId", "ProcessingTask"), new("SheetViewId", "SheetView"), new("ResolvedByRuleId", "InterpretationRule"), new("JobProductId", "JobProduct"), new("RunLayerId", "RunLayer")]),
+        D("Entity", "EntityId", [new("BuildingTypeId", "BuildingType"), new("ProducerId", "Producer"), new("ProcessingTaskId", "ProcessingTask"), new("SheetViewId", "SheetView"), new("ResolvedByRuleId", "InterpretationRule"), new("JobProductId", "JobProduct"), new("RunLayerId", "RunLayer"), new("ParentEntityId", "Entity")], self: "ParentEntityId"),
         D("Finding", "FindingId", [new("ProcessingTaskId", "ProcessingTask"), new("ProducerId", "Producer"), new("EntityId", "Entity"), new("ResolvedRuleId", "InterpretationRule")]),
         D("EntityRevision", "EntityRevisionId", [new("EntityId", "Entity")]),
         D("RuleApplication", "RuleApplicationId", [new("RuleId", "InterpretationRule"), new("EntityId", "Entity")])

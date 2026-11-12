@@ -66,6 +66,14 @@ public sealed record EntityRecord
     public long? RunLayerId { get; init; }
     /// <summary>The item applies to every building type of the job (counted once in each, times that type's multiplier) instead of to one. Then <see cref="BuildingTypeId"/> is null.</summary>
     public bool AppliesToAllBuildingTypes { get; init; }
+    /// <summary>The item this one is attached to (a register grille on its boot), by internal id. See <see cref="RegisterResolver"/>.</summary>
+    [JsonIgnore]
+    public long? ParentEntityId { get; init; }
+    /// <summary>The public id of the parent, for the browser.</summary>
+    [JsonPropertyName("parentId")]
+    public Guid? ParentPublicId { get; init; }
+    /// <summary>The size is the parent's face (12x10 for a 12x10x7 boot) instead of one typed in.</summary>
+    public bool SizeFollowsParent { get; init; }
 }
 
 public sealed record EntityFilter
@@ -156,9 +164,23 @@ public sealed class EntityRepository
         AddFilter(command, jobId, filter);
 
         var list = new List<EntityRecord>();
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct)) list.Add(Map(reader));
-        return list;
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct)) list.Add(Map(reader));
+
+        // Registers take their boot's place and state. A page of the list can hold a register without its boot, so those boots are read as well.
+        var missing = RegisterResolver.MissingParents(list);
+        List<EntityRecord> parents = [];
+        if (missing.Count > 0)
+        {
+            await using var more = c.CreateCommand();
+            more.Transaction = tx;
+            more.CommandText = $"SELECT {Columns} FROM ductwork.Entity WHERE JobId = @j AND EntityId IN ({string.Join(",", missing)});";
+            more.Parameters.AddWithValue("@j", jobId);
+            await using var reader = await more.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct)) parents.Add(Map(reader));
+        }
+
+        return RegisterResolver.Effective(list, parents).ToList();
     }
 
     internal const string Columns =
@@ -168,7 +190,8 @@ public sealed class EntityRepository
         // The public ids of the view and sheet an item sits on, so a screen can place it without knowing internal ids.
         "(SELECT v.PublicId FROM ductwork.SheetView v WHERE v.SheetViewId = ductwork.Entity.SheetViewId), " +
         "(SELECT s.PublicId FROM ductwork.SheetView v JOIN ductwork.Sheet s ON s.SheetId = v.SheetId WHERE v.SheetViewId = ductwork.Entity.SheetViewId), " +
-        "PathJson, PacksOverride, PackFlagAck, JobProductId, RunLayerId, AppliesToAllBuildingTypes";
+        "PathJson, PacksOverride, PackFlagAck, JobProductId, RunLayerId, AppliesToAllBuildingTypes, ParentEntityId, SizeFollowsParent, " +
+        "(SELECT p.PublicId FROM ductwork.Entity p WHERE p.EntityId = ductwork.Entity.ParentEntityId)";
 
     internal static EntityRecord Map(SqlDataReader r) => new()
     {
@@ -211,7 +234,10 @@ public sealed class EntityRepository
         PackFlagAck = S(r, 39),
         JobProductId = r.IsDBNull(40) ? null : r.GetInt64(40),
         RunLayerId = r.IsDBNull(41) ? null : r.GetInt64(41),
-        AppliesToAllBuildingTypes = r.GetBoolean(42)
+        AppliesToAllBuildingTypes = r.GetBoolean(42),
+        ParentEntityId = r.IsDBNull(43) ? null : r.GetInt64(43),
+        SizeFollowsParent = r.GetBoolean(44),
+        ParentPublicId = r.IsDBNull(45) ? null : r.GetGuid(45)
     };
 
     private static string? S(SqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
