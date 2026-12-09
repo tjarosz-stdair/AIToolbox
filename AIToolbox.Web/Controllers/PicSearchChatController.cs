@@ -148,6 +148,13 @@ public sealed class PicSearchChatController : Controller, IDisposable
                 sessionTokenValid = result.SessionTokenValid
             }, cancellationToken);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The client went away (panel reloaded, tab closed, fetch aborted). There is no one left
+            // to read an error event, and writing one with the already-cancelled token would just
+            // throw again and surface as a spurious 500 in the request log.
+            _logger.LogInformation("PIC Search ask was abandoned by the client before the turn finished.");
+        }
         catch (Exception ex)
         {
             await WriteEventAsync(new { type = "error", code = PicSearchErrorCode.TurnFailed, message = ex.Message }, cancellationToken);

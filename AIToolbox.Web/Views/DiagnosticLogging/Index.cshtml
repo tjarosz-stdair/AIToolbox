@@ -1,0 +1,46 @@
+@model DiagnosticLoggingViewModel
+
+@{
+    ViewData["Title"] = "Diagnostic Logging";
+}
+
+<div class="page-heading">
+    <div>
+        <h1>Diagnostic Logging</h1>
+        <p class="text-muted mb-0">Temporarily raises the site log from Information to Debug (for example, to record every PIC Search tool call and result). It switches back to Information on its own when the window ends, and on any app restart.</p>
+    </div>
+</div>
+
+@if (TempData["StatusMessage"] is string statusMessage)
+{
+    <div class="alert alert-success">@statusMessage</div>
+}
+
+<div class="tool-surface">
+    @if (Model.IsElevated)
+    {
+        <div class="alert alert-warning">
+            Debug logging is <strong>on</strong>@(Model.ExpiresAt is { } expires ? $" until {expires:yyyy-MM-dd HH:mm}" : string.Empty).
+        </div>
+        <form method="post" asp-action="Disable">
+            <button type="submit" class="btn btn-outline-secondary">Turn off now</button>
+        </form>
+    }
+    else
+    {
+        <p>Log level is <strong>Information</strong> (normal).</p>
+    }
+
+    <form method="post" asp-action="Enable" class="mt-3">
+        <label for="duration" class="form-label">@(Model.IsElevated ? "Restart the window for" : "Turn on debug logging for")</label>
+        <div class="d-flex gap-2 align-items-center">
+            <select id="duration" name="duration" class="form-select" style="max-width: 220px;">
+                <option value="15m">15 minutes</option>
+                <option value="1h" selected>1 hour</option>
+                <option value="4h">4 hours</option>
+                <option value="midnight">Until midnight</option>
+            </select>
+            <button type="submit" class="btn btn-primary">@(Model.IsElevated ? "Restart window" : "Turn on")</button>
+        </div>
+    </form>
+</div>

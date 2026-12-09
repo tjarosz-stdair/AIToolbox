@@ -229,6 +229,7 @@ public sealed class PicSearchChatService : IPicSearchChatService
         }
 
         LogTieredToolResults(conversation.Id, tokenResult.Present && tokenResult.IsValid, response.Messages);
+        LogToolCallsForDiagnostics(conversation.Id, response.Messages);
 
         foreach (var message in response.Messages)
         {
@@ -418,6 +419,40 @@ public sealed class PicSearchChatService : IPicSearchChatService
         "get_item_availability",
         "get_warranty_by_serial"
     };
+
+    // Debug-level (Admin > Diagnostic Logging): every tool call this turn with its arguments and the
+    // start of its result. When the model reports "trouble" with a lookup, the tool result is the
+    // only place the real reason (an Unavailable status, a note) is visible; it is otherwise only in
+    // the persisted conversation rows. Excerpts are capped, and this stays off unless an admin has
+    // raised the log level for a bounded window.
+    private void LogToolCallsForDiagnostics(int conversationId, IList<ChatMessage> messages)
+    {
+        if (!_logger.IsEnabled(LogLevel.Debug))
+        {
+            return;
+        }
+
+        const int excerptLimit = 1000;
+        var calls = messages
+            .SelectMany(m => m.Contents.OfType<FunctionCallContent>())
+            .ToDictionary(call => call.CallId, call => call);
+
+        foreach (var result in messages.SelectMany(m => m.Contents.OfType<FunctionResultContent>()))
+        {
+            calls.TryGetValue(result.CallId, out var call);
+            var arguments = call?.Arguments is { } args ? JsonSerializer.Serialize(args) : string.Empty;
+            var resultText = result.Exception is { } toolException
+                ? $"EXCEPTION: {toolException.Message}"
+                : result.Result?.ToString() ?? string.Empty;
+
+            _logger.LogDebug(
+                "Tool call for conversation {ConversationId}: {ToolName}({Arguments}) -> {ResultExcerpt}",
+                conversationId,
+                call?.Name ?? "(unknown)",
+                arguments.Length > excerptLimit ? arguments[..excerptLimit] : arguments,
+                resultText.Length > excerptLimit ? resultText[..excerptLimit] : resultText);
+        }
+    }
 
     private void LogTieredToolResults(int conversationId, bool sessionTokenValid, IList<ChatMessage> messages)
     {

@@ -26,7 +26,12 @@ using Serilog.Filters;
 
 var builder = WebApplication.CreateBuilder(args);
 
-ConfigureSerilog(builder);
+var diagnosticLogLevel = ConfigureSerilog(builder);
+builder.Services.AddSingleton(sp =>
+{
+    diagnosticLogLevel.SetLogger(sp.GetRequiredService<ILogger<DiagnosticLogLevel>>());
+    return diagnosticLogLevel;
+});
 
 builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection("Database"));
 builder.Services.Configure<AIToolsDataProtectionOptions>(builder.Configuration.GetSection("DataProtection"));
@@ -403,7 +408,9 @@ app.UseSerilogRequestLogging(options =>
             ? LogEventLevel.Error
             : httpContext.Response.StatusCode >= 400
                 ? LogEventLevel.Warning
-                : LogEventLevel.Information;
+                : IsRoutinePollingPath(httpContext.Request.Path)
+                    ? LogEventLevel.Verbose
+                    : LogEventLevel.Information;
     options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
     {
         diagnosticContext.Set("UserEmail", httpContext.User.GetEmailAddress() ?? httpContext.User.Identity?.Name);
@@ -444,8 +451,19 @@ await InitializeDatabaseAsync(app);
 
 app.Run();
 
-static void ConfigureSerilog(WebApplicationBuilder builder)
+// Endpoints hit on a timer by background workers and open admin pages. A successful (or redirected)
+// call to one of these is not worth a log line: together they were ~95% of the site log. They are
+// logged at Verbose, which not even the Debug window shows; failures (>= 400) are still logged
+// normally by the GetLevel rule above.
+static bool IsRoutinePollingPath(PathString path) =>
+    path.StartsWithSegments("/api/v1/ductwork/worker", StringComparison.OrdinalIgnoreCase)
+    || path.StartsWithSegments("/api/v1/call-pipeline/status", StringComparison.OrdinalIgnoreCase)
+    || path.StartsWithSegments("/Jobs/InProgress", StringComparison.OrdinalIgnoreCase);
+
+static DiagnosticLogLevel ConfigureSerilog(WebApplicationBuilder builder)
 {
+    var diagnosticLogLevel = new DiagnosticLogLevel();
+
     var options = builder.Configuration.GetSection("AIToolsLogging").Get<AIToolsLoggingOptions>()
         ?? new AIToolsLoggingOptions();
     var basePath = Path.GetFullPath(Environment.ExpandEnvironmentVariables(options.BasePath.Trim()));
@@ -456,11 +474,26 @@ static void ConfigureSerilog(WebApplicationBuilder builder)
     builder.Host.UseSerilog((context, services, loggerConfiguration) =>
     {
         loggerConfiguration
-            .MinimumLevel.Information()
+            // Information normally; an admin can raise it to Debug for a bounded window
+            // (Admin > Diagnostic Logging). The overrides below still apply on top of it.
+            .MinimumLevel.ControlledBy(diagnosticLogLevel.Switch)
             .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.AspNetCore.Authentication", LogEventLevel.Information)
             .MinimumLevel.Override("Microsoft.AspNetCore.Authorization", LogEventLevel.Information)
             .MinimumLevel.Override("System.Net.Http.HttpClient", LogEventLevel.Warning)
+            // The authorization/cookie/OIDC challenge lines for an anonymous poll of /Jobs/InProgress
+            // (a stale admin tab left open after its session expired) are the same routine noise as
+            // the request line itself. RequestPath comes from ASP.NET's own request logging scope; if
+            // it were ever absent this filter simply would not match and nothing would be hidden.
+            .Filter.ByExcluding(logEvent =>
+                !diagnosticLogLevel.IsElevated
+                && logEvent.Level == LogEventLevel.Information
+                && logEvent.Properties.TryGetValue("SourceContext", out var source)
+                && source is ScalarValue { Value: string sourceContext }
+                && sourceContext.StartsWith("Microsoft.AspNetCore.Auth", StringComparison.Ordinal)
+                && logEvent.Properties.TryGetValue("RequestPath", out var requestPath)
+                && requestPath is ScalarValue { Value: string requestPathText }
+                && requestPathText.StartsWith("/Jobs/InProgress", StringComparison.OrdinalIgnoreCase))
             .Enrich.FromLogContext()
             .Enrich.WithProperty("Application", "AIToolbox")
             .Enrich.WithProperty("Environment", context.HostingEnvironment.EnvironmentName)
@@ -506,6 +539,8 @@ static void ConfigureSerilog(WebApplicationBuilder builder)
                     shared: true,
                     outputTemplate: outputTemplate));
     });
+
+    return diagnosticLogLevel;
 }
 
 static async Task InitializeDatabaseAsync(WebApplication app)
