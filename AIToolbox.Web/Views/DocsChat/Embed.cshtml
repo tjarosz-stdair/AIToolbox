@@ -1,0 +1,17 @@
+@model AIToolbox.Web.Docs.DocsChatPageModel
+@{
+    Layout = null;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Document Q&amp;A</title>
+    <link rel="stylesheet" href="~/css/docs-chat.css" asp-append-version="true" />
+</head>
+<body class="docs-chat-embed">
+    <partial name="~/Views/DocsChat/_ChatBody.cshtml" model="Model" />
+    <script src="~/js/docs-chat.js" asp-append-version="true"></script>
+</body>
+</html>

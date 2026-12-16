@@ -1,0 +1,16 @@
+@{
+    var active = ViewData["DocsTab"] as string ?? "";
+}
+<ul class="nav nav-tabs mb-3">
+    <li class="nav-item"><a class="nav-link @(active == "status" ? "active" : "")" asp-controller="DocsAdmin" asp-action="Index">Status</a></li>
+    <li class="nav-item"><a class="nav-link @(active == "documents" ? "active" : "")" asp-controller="DocsAdmin" asp-action="Documents">Documents</a></li>
+    <li class="nav-item"><a class="nav-link @(active == "search" ? "active" : "")" asp-controller="DocsAdmin" asp-action="Search">Search tester</a></li>
+    <li class="nav-item"><a class="nav-link @(active == "questions" ? "active" : "")" asp-controller="DocsAdmin" asp-action="Questions">Questions</a></li>
+    <li class="nav-item"><a class="nav-link @(active == "failures" ? "active" : "")" asp-controller="DocsAdmin" asp-action="Failures">Failure queue</a></li>
+    <li class="nav-item"><a class="nav-link @(active == "usage" ? "active" : "")" asp-controller="DocsAdmin" asp-action="Usage">Usage &amp; cost</a></li>
+</ul>
+
+@if (TempData["StatusMessage"] is string statusMessage)
+{
+    <div class="alert alert-success">@statusMessage</div>
+}

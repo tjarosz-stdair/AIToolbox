@@ -1,0 +1,34 @@
+@model AIToolbox.Web.Docs.DocsChatPageModel
+@* Shared by the web page and the extension panel. No inline script or style: the panel's CSP forbids both. *@
+<div class="docs-chat"
+     data-docs-chat
+     data-mode="@Model.Mode"
+     data-api-base="@Model.ApiBase"
+     data-parent-origin="@Model.ParentOrigin"
+     data-initial-kb="@Model.InitialKbKey">
+
+    <div class="docs-chat-header">
+        <label class="docs-chat-kb" data-kb-picker-row hidden>
+            <span>Library</span>
+            <select data-kb-picker></select>
+        </label>
+        <strong class="docs-chat-title" data-kb-title>Document Q&amp;A</strong>
+        <button type="button" class="docs-chat-reset" data-reset title="Start a new conversation">New chat</button>
+    </div>
+
+    <div class="docs-chat-notice" data-notice hidden></div>
+
+    <div class="docs-chat-transcript" data-transcript aria-live="polite">
+        <div class="docs-chat-intro" data-intro>
+            Ask a question about the documents in this library. Answers come only from the documents, with links to the pages
+            they came from. If the documents don't cover it, I'll say so instead of guessing.
+        </div>
+    </div>
+
+    <div class="docs-chat-status" data-status hidden></div>
+
+    <form class="docs-chat-compose" data-compose>
+        <textarea data-input rows="2" maxlength="4000" placeholder="e.g. What are the power requirements of the TV-UCXP683T?" disabled></textarea>
+        <button type="submit" data-send disabled>Ask</button>
+    </form>
+</div>

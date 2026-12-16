@@ -1,0 +1,19 @@
+@model AIToolbox.Web.Docs.DocsChatPageModel
+@{
+    ViewData["Title"] = "Document Q&A";
+}
+
+<link rel="stylesheet" href="~/css/docs-chat.css" asp-append-version="true" />
+
+<div class="page-heading">
+    <div>
+        <h1>Document Q&amp;A</h1>
+        <p class="text-muted mb-0">Answers from your team's document libraries, with links to the source pages.</p>
+    </div>
+</div>
+
+<div class="docs-chat-page">
+    <partial name="~/Views/DocsChat/_ChatBody.cshtml" model="Model" />
+</div>
+
+<script src="~/js/docs-chat.js" asp-append-version="true"></script>

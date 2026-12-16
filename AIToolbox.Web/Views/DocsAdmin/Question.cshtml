@@ -1,0 +1,157 @@
+@using AIToolbox.Web.Docs
+@model QuestionDetailModel
+@{
+    var t = Model.Turn;
+    var v = t.Validation;
+    ViewData["Title"] = "Question trace";
+    ViewData["DocsTab"] = "questions";
+    var hasReplayContext = t.ConversationId is not null && t.ReplayOfTurnId is null;
+}
+
+<div class="page-heading">
+    <div>
+        <h1 class="h3">Question trace</h1>
+        <p class="text-muted mb-0 small">
+            Reference id <span class="font-monospace">@t.TurnId</span> · @t.StartedUtc.ToString("yyyy-MM-dd HH:mm:ss") UTC ·
+            @t.UserEmail · @t.Client @t.ClientVersion · KB @t.KbKey
+            @if (t.ReplayOfTurnId is Guid originalId)
+            {
+                <text>· replay of <a asp-action="Question" asp-route-turnId="@originalId">@originalId</a></text>
+            }
+        </p>
+    </div>
+    <div class="page-actions">
+        <form asp-action="Replay" asp-route-turnId="@t.TurnId" method="post">
+            <button type="submit" class="btn btn-outline-primary" title="Ask the same question again against today's index, prompt and model">Replay now</button>
+        </form>
+    </div>
+</div>
+
+<partial name="~/Views/DocsAdmin/_Nav.cshtml" />
+
+<div class="card card-body mb-3">
+    <div class="fw-bold mb-1">@t.Question</div>
+    <div class="small text-muted">
+        Outcome <strong>@t.Outcome</strong> · @t.ProviderName @t.ModelName · prompt v@(t.DirectiveVersion?.ToString() ?? "default") ·
+        @t.ModelCallCount model calls, @t.SearchCallCount searches · @t.InputTokens in / @t.OutputTokens out / @t.EmbeddingTokens embedding tokens ·
+        @t.CostUsd.ToString("$0.0000") · @(((t.LatencyMs ?? 0) / 1000.0).ToString("0.0")) s
+    </div>
+    @if (t.Feedback is short fb)
+    {
+        <div class="small mt-1">Feedback: @(fb > 0 ? "👍" : "👎") @t.FeedbackComment</div>
+    }
+    @if (hasReplayContext)
+    {
+        <div class="small text-muted mt-1">This question was part of a conversation; a replay asks it on its own, so follow-ups like "this controller" may not replay the same way.</div>
+    }
+    @if (t.ErrorDetail is not null)
+    {
+        <pre class="small text-danger mt-2 mb-0" style="white-space: pre-wrap">@t.ErrorDetail</pre>
+    }
+</div>
+
+@if (Model.CompareTo is QueryTrace other)
+{
+    <h2 class="h6">Compared with <a asp-action="Question" asp-route-turnId="@other.TurnId">@other.StartedUtc.ToString("yyyy-MM-dd HH:mm")</a></h2>
+    <div class="row g-3 mb-3">
+        <div class="col-md-6">
+            <div class="card card-body small">
+                <div class="text-muted">This run: <strong>@t.Outcome</strong> · @t.ModelName · @t.CostUsd.ToString("$0.0000")</div>
+                <pre class="mb-0 mt-2" style="white-space: pre-wrap">@t.FinalAnswer</pre>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card card-body small">
+                <div class="text-muted">Other run: <strong>@other.Outcome</strong> · @other.ModelName · @other.CostUsd.ToString("$0.0000")</div>
+                <pre class="mb-0 mt-2" style="white-space: pre-wrap">@other.FinalAnswer</pre>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <h2 class="h6">Answer shown to the user</h2>
+        <pre class="border rounded p-2 small" style="white-space: pre-wrap">@t.FinalAnswer</pre>
+        <ol class="small">
+            @foreach (var s in Model.Sources)
+            {
+                <li value="@s.Number"><a href="@s.WebUrl" target="_blank" rel="noopener">@(s.Title ?? s.FileName)</a> p.@s.PageStart@(s.PageEnd != s.PageStart ? $"–{s.PageEnd}" : "") <span class="text-muted">@s.Heading</span></li>
+            }
+        </ol>
+    </div>
+    <div class="col-lg-6">
+        <h2 class="h6">Citation check</h2>
+        @if (v is null)
+        {
+            <p class="small text-muted">No validation recorded (the turn failed before the model answered).</p>
+        }
+        else
+        {
+            <div class="small mb-1">Classified <strong>@v.Classification</strong>@(v.Replaced ? $" — replaced: {v.ReplacedReason}" : "")</div>
+            <div class="small mb-1">Citations found: <span class="font-monospace">@v.CitationsFoundJson</span></div>
+            <div class="small mb-1">Removed / uncited: <span class="font-monospace">@v.CitationsRemovedJson</span></div>
+            <details class="small"><summary>Model's raw answer (before the check)</summary><pre class="border rounded p-2" style="white-space: pre-wrap">@v.RawAnswer</pre></details>
+        }
+    </div>
+</div>
+
+<h2 class="h6 mt-4">Searches (@Model.Retrievals.Count)</h2>
+<p class="small text-muted">Every result the search returned, not just what the model saw. <strong>Bold</strong> rows were given to the model; ✔ marks passages the answer cited. If the right passage is missing or ranked low here, the cause is search (b); if it was given to the model but not used, the cause is the model (c).</p>
+@foreach (var r in Model.Retrievals)
+{
+    (RetrievalView View, QuestionDetailModel Turn) item = (r, Model);
+    <partial name="~/Views/DocsAdmin/_Retrieval.cshtml" model="item" />
+}
+
+<h2 class="h6 mt-4">Model calls (@t.ModelCalls.Count)</h2>
+<div class="table-surface mb-3">
+    <table class="table table-sm align-middle mb-0 small">
+        <thead>
+            <tr><th>#</th><th>Model</th><th class="text-end">In</th><th class="text-end">Cached</th><th class="text-end">Out</th><th class="text-end">Cost</th><th class="text-end">ms</th><th>Finish</th><th>HTTP</th><th>Request id</th><th>Output</th></tr>
+        </thead>
+        <tbody>
+        @foreach (var c in t.ModelCalls)
+        {
+            <tr class="@(c.Error is null ? "" : "table-danger")">
+                <td>@c.Iteration</td>
+                <td>@c.ModelName</td>
+                <td class="text-end">@c.InputTokens</td>
+                <td class="text-end">@c.CachedInputTokens</td>
+                <td class="text-end">@c.OutputTokens</td>
+                <td class="text-end">@c.CostUsd?.ToString("$0.0000")</td>
+                <td class="text-end">@c.LatencyMs</td>
+                <td>@c.FinishReason</td>
+                <td>@c.HttpStatus</td>
+                <td class="font-monospace">@c.RequestId</td>
+                <td>
+                    <details><summary>show</summary><pre class="mb-0" style="white-space: pre-wrap; max-width: 40rem">@c.OutputJson</pre></details>
+                    @c.Error
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</div>
+
+<details class="small mb-4">
+    <summary>Messages sent to the model (system prompt is recorded by version; passages are rebuilt from the searches above)</summary>
+    <pre class="border rounded p-2" style="white-space: pre-wrap">@t.MessagesJson</pre>
+</details>
+
+<h2 class="h6">Triage</h2>
+<form asp-action="Triage" asp-route-turnId="@t.TurnId" method="post" class="card card-body" style="max-width: 44rem">
+    @if (t.TriagedUtc is not null)
+    {
+        <div class="small text-muted mb-2">Last triaged by @t.TriagedBy on @t.TriagedUtc?.ToString("yyyy-MM-dd HH:mm") UTC.</div>
+    }
+    <select name="cause" class="form-select form-select-sm mb-2">
+        <option value="">(not triaged)</option>
+        @foreach (var c in TriageCause.All)
+        {
+            <option value="@c.Value" selected="@(c.Value == t.TriageCause)">@c.Label</option>
+        }
+    </select>
+    <textarea name="notes" class="form-control form-control-sm mb-2" rows="3" placeholder="What should the answer have been, and which document has it?">@t.TriageNotes</textarea>
+    <div><button type="submit" class="btn btn-sm btn-primary">Save triage</button></div>
+</form>

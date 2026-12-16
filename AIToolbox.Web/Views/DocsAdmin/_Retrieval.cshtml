@@ -1,0 +1,52 @@
+@using AIToolbox.Web.Docs
+@model (RetrievalView View, QuestionDetailModel Turn)
+@{
+    var r = Model.View.Trace;
+    var results = Model.View.Results;
+    var cited = Model.Turn.CitedChunkIds;
+    var chunks = Model.Turn.Chunks;
+}
+<div class="border rounded p-2 mb-3">
+    <div class="small mb-2">
+        <strong>Search @r.Sequence:</strong> <span class="font-monospace">"@r.QueryText"</span>
+        @if (!string.IsNullOrEmpty(r.ModelNumberFilter))
+        {
+            <text>· model number <span class="font-monospace">@r.ModelNumberFilter</span></text>
+        }
+        · @r.SearchMode · @r.LatencyMs ms · @r.EmbeddingTokens embedding tokens · @r.ResultCount results
+        @if (r.Error is not null)
+        {
+            <div class="text-danger">@r.Error</div>
+        }
+    </div>
+    <table class="table table-sm mb-0 small">
+        <thead>
+            <tr><th>#</th><th>Label</th><th></th><th>Document</th><th>Pages</th><th>Heading</th><th class="text-end">Score</th><th class="text-end">Rerank</th><th class="text-end">Keyword rank / score</th><th class="text-end">Vector rank / score</th><th>Passage</th></tr>
+        </thead>
+        <tbody>
+        @foreach (var x in results)
+        {
+            var stored = chunks.GetValueOrDefault(x.ChunkId);
+            var changed = stored is not null && x.ContentHash is not null && stored.ContentHash != x.ContentHash;
+            <tr class="@(x.PassedToModel ? "fw-bold" : "text-muted")">
+                <td>@x.Rank</td>
+                <td>@x.Label</td>
+                <td>@(cited.Contains(x.ChunkId) ? "✔" : "")</td>
+                <td><a asp-action="Document" asp-route-id="@x.DocumentId">@x.FileName</a></td>
+                <td>@x.PageStart@(x.PageEnd != x.PageStart ? $"–{x.PageEnd}" : "")</td>
+                <td>@x.Heading</td>
+                <td class="text-end">@x.Score.ToString("0.000")</td>
+                <td class="text-end">@x.RerankerScore?.ToString("0.00")</td>
+                <td class="text-end">@x.KeywordRank / @x.KeywordScore?.ToString("0.00")</td>
+                <td class="text-end">@x.VectorRank / @x.VectorScore?.ToString("0.000")</td>
+                <td>
+                    @if (stored is not null)
+                    {
+                        <details><summary>@(changed ? "text (changed since)" : "text")</summary><pre class="mb-0 fw-normal" style="white-space: pre-wrap; max-width: 40rem">@stored.Content</pre></details>
+                    }
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</div>

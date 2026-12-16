@@ -19,6 +19,40 @@
     <p class="mb-0">See <code>AIToolbox/TODO_Lists/call-data-api-contract.md</code> for the wire contract this integration uses.</p>
 </div>
 
+<div class="alert alert-info" data-resource-type-help="AzureDocumentIntelligence" style="@(Model.ResourceType == ExternalResourceType.AzureDocumentIntelligence ? "" : "display:none;")">
+    <strong>Used by Document Q&amp;A to read PDFs.</strong>
+    <ol class="mb-0">
+        <li>Azure Portal &rarr; create a <strong>Document Intelligence</strong> resource (S0 tier; the layout model costs about $10 per 1,000 pages).</li>
+        <li><strong>Keys and Endpoint</strong> &rarr; copy the endpoint and KEY 1 into the fields below.</li>
+    </ol>
+</div>
+
+<div class="alert alert-info" data-resource-type-help="AzureOpenAiEmbeddings" style="@(Model.ResourceType == ExternalResourceType.AzureOpenAiEmbeddings ? "" : "display:none;")">
+    <strong>Used by Document Q&amp;A to index passages and questions.</strong>
+    <ol class="mb-0">
+        <li>In the Azure OpenAI (or AI Foundry) resource, deploy <strong>text-embedding-3-large</strong>.</li>
+        <li>Enter the resource endpoint, the deployment name and KEY 1. Keep 3072 dimensions unless you also rebuild the index: changing it requires a full re-index.</li>
+    </ol>
+</div>
+
+<div class="alert alert-info" data-resource-type-help="AzureAiSearch" style="@(Model.ResourceType == ExternalResourceType.AzureAiSearch ? "" : "display:none;")">
+    <strong>Holds Document Q&amp;A's passage index.</strong>
+    <ol class="mb-0">
+        <li>Azure Portal &rarr; create an <strong>Azure AI Search</strong> service (Basic tier or above, so semantic ranking is available) and turn on <strong>Semantic ranker</strong>.</li>
+        <li>Copy the URL from Overview and a primary <strong>admin key</strong> from Keys. The index is created automatically on the first sync.</li>
+    </ol>
+</div>
+
+<div class="alert alert-info" data-resource-type-help="SharePointGraph" style="@(Model.ResourceType == ExternalResourceType.SharePointGraph ? "" : "display:none;")">
+    <strong>The app Document Q&amp;A uses to read SharePoint libraries.</strong> A Global or SharePoint administrator of the tenant must:
+    <ol class="mb-0">
+        <li>Register an app in Entra ID, upload the public key of a certificate, and add the Microsoft Graph <strong>application</strong> permission <strong>Sites.Selected</strong> with admin consent.</li>
+        <li>Grant the app <strong>read</strong> on each knowledge base's site (Graph <code>POST /sites/{site-id}/permissions</code> or <code>Grant-PnPAzureADAppSitePermission</code>).</li>
+        <li>Install the certificate with its private key in the web server's <strong>LocalMachine\My</strong> store and give the app pool identity read access to the private key.</li>
+    </ol>
+    <p class="mb-0">There is no key to enter: the app signs in with that certificate.</p>
+</div>
+
 <form method="post" class="tool-surface">
     @Html.AntiForgeryToken()
     <input asp-for="Id" type="hidden" />
@@ -89,7 +123,49 @@
             <span asp-validation-for="BaseUrl" class="text-danger"></span>
         </div>
 
-        <div class="mb-3 wide">
+        <div class="mb-3 wide" data-resource-type-field="AzureDocumentIntelligence AzureOpenAiEmbeddings AzureAiSearch" style="@(Model.ResourceType is ExternalResourceType.AzureDocumentIntelligence or ExternalResourceType.AzureOpenAiEmbeddings or ExternalResourceType.AzureAiSearch ? "" : "display:none;")">
+            <label asp-for="Endpoint" class="form-label"></label>
+            <input asp-for="Endpoint" class="form-control" placeholder="https://my-resource.cognitiveservices.azure.com/" />
+            <span asp-validation-for="Endpoint" class="text-danger"></span>
+        </div>
+
+        <div class="mb-3" data-resource-type-field="AzureOpenAiEmbeddings" style="@(Model.ResourceType == ExternalResourceType.AzureOpenAiEmbeddings ? "" : "display:none;")">
+            <label asp-for="EmbeddingDeployment" class="form-label"></label>
+            <input asp-for="EmbeddingDeployment" class="form-control" placeholder="text-embedding-3-large" />
+            <span asp-validation-for="EmbeddingDeployment" class="text-danger"></span>
+        </div>
+
+        <div class="mb-3" data-resource-type-field="AzureOpenAiEmbeddings" style="@(Model.ResourceType == ExternalResourceType.AzureOpenAiEmbeddings ? "" : "display:none;")">
+            <label asp-for="EmbeddingDimensions" class="form-label"></label>
+            <input asp-for="EmbeddingDimensions" class="form-control" />
+            <span asp-validation-for="EmbeddingDimensions" class="text-danger"></span>
+        </div>
+
+        <div class="mb-3" data-resource-type-field="AzureAiSearch" style="@(Model.ResourceType == ExternalResourceType.AzureAiSearch ? "" : "display:none;")">
+            <label asp-for="SearchIndexName" class="form-label"></label>
+            <input asp-for="SearchIndexName" class="form-control" />
+            <span asp-validation-for="SearchIndexName" class="text-danger"></span>
+        </div>
+
+        <div class="mb-3" data-resource-type-field="SharePointGraph" style="@(Model.ResourceType == ExternalResourceType.SharePointGraph ? "" : "display:none;")">
+            <label asp-for="GraphTenantId" class="form-label"></label>
+            <input asp-for="GraphTenantId" class="form-control" />
+            <span asp-validation-for="GraphTenantId" class="text-danger"></span>
+        </div>
+
+        <div class="mb-3" data-resource-type-field="SharePointGraph" style="@(Model.ResourceType == ExternalResourceType.SharePointGraph ? "" : "display:none;")">
+            <label asp-for="GraphClientId" class="form-label"></label>
+            <input asp-for="GraphClientId" class="form-control" />
+            <span asp-validation-for="GraphClientId" class="text-danger"></span>
+        </div>
+
+        <div class="mb-3 wide" data-resource-type-field="SharePointGraph" style="@(Model.ResourceType == ExternalResourceType.SharePointGraph ? "" : "display:none;")">
+            <label asp-for="CertificateThumbprint" class="form-label"></label>
+            <input asp-for="CertificateThumbprint" class="form-control" />
+            <span asp-validation-for="CertificateThumbprint" class="text-danger"></span>
+        </div>
+
+        <div class="mb-3 wide" data-resource-type-field="AzureSpeech CallDataApi AzureDocumentIntelligence AzureOpenAiEmbeddings AzureAiSearch" style="@(Model.ResourceType == ExternalResourceType.SharePointGraph ? "display:none;" : "")">
             <label asp-for="SubscriptionKey" class="form-label"></label>
             <input asp-for="SubscriptionKey" class="form-control" autocomplete="off" />
             <span asp-validation-for="SubscriptionKey" class="text-danger"></span>
@@ -135,7 +211,9 @@
         function applyResourceType() {
             var selected = select.value;
             document.querySelectorAll('[data-resource-type-field]').forEach(function (el) {
-                el.style.display = el.getAttribute('data-resource-type-field') === selected ? '' : 'none';
+                // A field can belong to several types: the attribute is a space-separated list.
+                var types = el.getAttribute('data-resource-type-field').split(' ');
+                el.style.display = types.indexOf(selected) >= 0 ? '' : 'none';
             });
             document.querySelectorAll('[data-resource-type-help]').forEach(function (el) {
                 el.style.display = el.getAttribute('data-resource-type-help') === selected ? '' : 'none';

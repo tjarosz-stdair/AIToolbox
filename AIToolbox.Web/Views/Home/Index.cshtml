@@ -23,7 +23,9 @@
             ? Url.Action("Index", "ProductParser")
             : tool.ToolKey.Equals("DuctworkTakeoff", StringComparison.OrdinalIgnoreCase)
                 ? Url.Content("~/Ductwork")
-                : Url.Action("Index", "Home");
+                : tool.ToolKey.StartsWith("DocsChat:", StringComparison.OrdinalIgnoreCase)
+                    ? Url.Content("~/DocsChat?kb=" + Uri.EscapeDataString(tool.ToolKey["DocsChat:".Length..].ToLowerInvariant()))
+                    : Url.Action("Index", "Home");
         <a class="tool-directory-item" href="@href">
             <strong>@tool.DisplayName</strong>
             <span>@(string.IsNullOrWhiteSpace(tool.Description) ? "Configured tool." : tool.Description)</span>

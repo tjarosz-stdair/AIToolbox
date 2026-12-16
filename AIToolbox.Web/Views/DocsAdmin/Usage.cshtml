@@ -1,0 +1,106 @@
+@using AIToolbox.Web.Docs
+@model UsageModel
+@{
+    ViewData["Title"] = "Usage & cost";
+    ViewData["DocsTab"] = "usage";
+    var rows = Model.Rows;
+    var chatCost = rows.Sum(r => r.CostUsd);
+    var extractCost = Model.Runs.Sum(r => r.ExtractCostUsd);
+    var embedCost = Model.Runs.Sum(r => r.EmbeddingCostUsd);
+    var byUser = rows.GroupBy(r => r.UserEmail)
+        .Select(g => (User: g.Key, Questions: g.Sum(r => r.Questions), NotFound: g.Sum(r => r.NotFound), Errors: g.Sum(r => r.Errors), Cost: g.Sum(r => r.CostUsd)))
+        .OrderByDescending(x => x.Questions).ToList();
+    var byModel = rows.GroupBy(r => (r.KbKey, r.ModelName ?? "(none)"))
+        .Select(g => (Kb: g.Key.Item1, Model: g.Key.Item2, Questions: g.Sum(r => r.Questions), In: g.Sum(r => (long)r.InputTokens), Out: g.Sum(r => (long)r.OutputTokens), Embed: g.Sum(r => (long)r.EmbeddingTokens), Cost: g.Sum(r => r.CostUsd)))
+        .OrderBy(x => x.Kb).ToList();
+    var byDay = rows.GroupBy(r => r.Day)
+        .Select(g => (Day: g.Key, Questions: g.Sum(r => r.Questions), Users: g.Select(r => r.UserEmail).Distinct().Count(), NotFound: g.Sum(r => r.NotFound), Errors: g.Sum(r => r.Errors), Cost: g.Sum(r => r.CostUsd)))
+        .OrderByDescending(x => x.Day).ToList();
+}
+
+<div class="page-heading">
+    <div>
+        <h1>Usage &amp; cost</h1>
+        <p class="text-muted mb-0">Estimated from token counts and the prices configured on each provider and in <code>Docs</code> settings. Replays are excluded. Search service hosting (a fixed monthly fee) is not included.</p>
+    </div>
+    <div class="page-actions">
+        <a asp-action="UsageCsv" asp-route-kb="@Model.KbKey" asp-route-days="@Model.Days" class="btn btn-outline-secondary">Export CSV</a>
+    </div>
+</div>
+
+<partial name="~/Views/DocsAdmin/_Nav.cshtml" />
+
+<form method="get" class="row g-2 align-items-end mb-3">
+    <div class="col-auto">
+        <label class="form-label small">Knowledge base</label>
+        <select name="kb" class="form-select form-select-sm">
+            <option value="">All</option>
+            @foreach (var kb in Model.Kbs)
+            {
+                <option value="@kb.KbKey" selected="@(kb.KbKey == Model.KbKey)">@kb.DisplayName</option>
+            }
+        </select>
+    </div>
+    <div class="col-auto">
+        <label class="form-label small">Last</label>
+        <select name="days" class="form-select form-select-sm">
+            @foreach (var d in new[] { 7, 30, 90, 180, 365 })
+            {
+                <option value="@d" selected="@(d == Model.Days)">@d days</option>
+            }
+        </select>
+    </div>
+    <div class="col-auto"><button class="btn btn-sm btn-primary" type="submit">Show</button></div>
+</form>
+
+<div class="row row-cols-2 row-cols-md-5 g-2 mb-4">
+    <div><div class="text-muted small">Questions</div><strong class="h5">@rows.Sum(r => r.Questions)</strong></div>
+    <div><div class="text-muted small">Not found</div><strong class="h5">@rows.Sum(r => r.NotFound)</strong></div>
+    <div><div class="text-muted small">Chat (AI + query embeddings)</div><strong class="h5">@chatCost.ToString("$0.00")</strong></div>
+    <div><div class="text-muted small">Indexing: extraction + embeddings</div><strong class="h5">@extractCost.ToString("$0.00") + @embedCost.ToString("$0.00")</strong></div>
+    <div><div class="text-muted small">Total (excl. search hosting)</div><strong class="h5">@((chatCost + extractCost + embedCost).ToString("$0.00"))</strong></div>
+</div>
+
+<h2 class="h6">By knowledge base and model</h2>
+<div class="table-surface mb-4">
+    <table class="table table-sm mb-0 small">
+        <thead><tr><th>KB</th><th>Model</th><th class="text-end">Questions</th><th class="text-end">Input tokens</th><th class="text-end">Output tokens</th><th class="text-end">Embedding tokens</th><th class="text-end">Cost</th><th class="text-end">Per question</th></tr></thead>
+        <tbody>
+        @foreach (var m in byModel)
+        {
+            <tr><td>@m.Kb</td><td>@m.Model</td><td class="text-end">@m.Questions</td><td class="text-end">@m.In.ToString("N0")</td><td class="text-end">@m.Out.ToString("N0")</td><td class="text-end">@m.Embed.ToString("N0")</td><td class="text-end">@m.Cost.ToString("$0.00")</td><td class="text-end">@(m.Questions == 0 ? "" : (m.Cost / m.Questions).ToString("$0.0000"))</td></tr>
+        }
+        </tbody>
+    </table>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-6">
+        <h2 class="h6">By user</h2>
+        <div class="table-surface">
+            <table class="table table-sm mb-0 small">
+                <thead><tr><th>User</th><th class="text-end">Questions</th><th class="text-end">Not found</th><th class="text-end">Errors</th><th class="text-end">Cost</th></tr></thead>
+                <tbody>
+                @foreach (var u in byUser)
+                {
+                    <tr><td><a asp-action="Questions" asp-route-user="@u.User" asp-route-days="@Model.Days">@u.User</a></td><td class="text-end">@u.Questions</td><td class="text-end">@u.NotFound</td><td class="text-end">@u.Errors</td><td class="text-end">@u.Cost.ToString("$0.00")</td></tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <h2 class="h6">By day (UTC)</h2>
+        <div class="table-surface">
+            <table class="table table-sm mb-0 small">
+                <thead><tr><th>Day</th><th class="text-end">Questions</th><th class="text-end">Users</th><th class="text-end">Not found</th><th class="text-end">Errors</th><th class="text-end">Cost</th></tr></thead>
+                <tbody>
+                @foreach (var d in byDay)
+                {
+                    <tr><td>@d.Day.ToString("yyyy-MM-dd")</td><td class="text-end">@d.Questions</td><td class="text-end">@d.Users</td><td class="text-end">@d.NotFound</td><td class="text-end">@d.Errors</td><td class="text-end">@d.Cost.ToString("$0.00")</td></tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>

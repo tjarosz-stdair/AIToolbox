@@ -1,0 +1,63 @@
+@using AIToolbox.Web.Docs
+@model DocsStatusRow
+@{
+    var kb = Model.Kb;
+    var counts = Model.Counts;
+    var sync = Model.Sync;
+    var tool = Model.Tool;
+    var toolReady = tool is { IsEnabled: true, ActiveProviderId: not null };
+    var syncRequested = sync?.SyncRequestedUtc is not null;
+}
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+            <div>
+                <h2 class="h5 mb-1">
+                    @kb.DisplayName <span class="text-muted small">(@kb.KbKey)</span>
+                    <span class="badge @(kb.IsEnabled ? "text-bg-success" : "text-bg-secondary")">@(kb.IsEnabled ? "Enabled" : "Disabled")</span>
+                </h2>
+                <div class="small text-muted">@kb.SiteUrl › @kb.LibraryName › @(string.IsNullOrEmpty(kb.FolderPath) ? "(whole library)" : kb.FolderPath) · @kb.FileExtensions · every @kb.SyncIntervalMinutes min</div>
+                <div class="small">
+                    Access tool <code>@kb.ToolKey</code>:
+                    @if (tool is null)
+                    {
+                        <span class="text-danger">missing — save this knowledge base again to create it</span>
+                    }
+                    else
+                    {
+                        <span class="@(toolReady ? "text-success" : "text-warning")">@(tool.IsEnabled ? "enabled" : "disabled"), provider @(tool.ActiveProviderName ?? "not assigned")</span>
+                        <a asp-controller="Tools" asp-action="Edit" asp-route-id="@tool.Id">grant users / edit</a>
+                    }
+                </div>
+            </div>
+            <div class="d-flex gap-2">
+                <a asp-action="EditKnowledgeBase" asp-route-kb="@kb.KbKey" class="btn btn-sm btn-outline-primary">Edit</a>
+                <form asp-action="Sync" asp-route-kbKey="@kb.KbKey" method="post">
+                    <button class="btn btn-sm btn-outline-secondary" type="submit">Sync now</button>
+                </form>
+                <form asp-action="Sync" asp-route-kbKey="@kb.KbKey" asp-route-full="true" method="post" onsubmit="return confirm('Re-read the whole library? Unchanged documents reuse their stored extraction, so this mostly costs embeddings.');">
+                    <button class="btn btn-sm btn-outline-danger" type="submit">Full re-sync</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="row row-cols-2 row-cols-md-4 row-cols-xl-8 g-2 mt-2 small">
+            <div><div class="text-muted">Indexed</div><strong>@(counts?.Indexed ?? 0)</strong></div>
+            <div><div class="text-muted">Pending</div><strong>@(counts?.Pending ?? 0)</strong></div>
+            <div><div class="text-muted">Failed</div><a asp-action="Documents" asp-route-kb="@kb.KbKey" asp-route-status="Failed" class="@((counts?.Failed ?? 0) > 0 ? "text-danger fw-bold" : "")">@(counts?.Failed ?? 0)</a></div>
+            <div><div class="text-muted">Skipped</div><strong>@(counts?.Skipped ?? 0)</strong></div>
+            <div><div class="text-muted">Chunks</div><strong>@(counts?.Chunks ?? 0)</strong></div>
+            <div><div class="text-muted">Pages</div><strong>@(counts?.Pages ?? 0)</strong></div>
+            <div><div class="text-muted">Pages with no text</div><strong>@(counts?.EmptyPages ?? 0)</strong></div>
+            <div><div class="text-muted">Last sync</div><strong>@(sync?.LastSyncCompletedUtc?.ToString("yyyy-MM-dd HH:mm") ?? "never")</strong> <span class="text-muted">@sync?.LastSyncStatus</span></div>
+        </div>
+        @if (syncRequested)
+        {
+            <div class="small text-info mt-2">@(sync!.FullResyncRequested ? "Full re-sync" : "Sync") requested @sync.SyncRequestedUtc?.ToString("HH:mm") UTC; starts within a minute.</div>
+        }
+        @if (Model.LastRun?.Error is string lastError)
+        {
+            <div class="small text-danger mt-2">Last run error: @lastError</div>
+        }
+    </div>
+</div>

@@ -1,0 +1,15 @@
+@using AIToolbox.Web.Docs
+@model (SearchHit Hit, int? ChatRank)
+@{
+    var hit = Model.Hit;
+    var chatRankText = Model.ChatRank switch { null => "", 0 => "[not in chatbot's top]", var r => $"[{r}]" };
+}
+<details class="border rounded p-2 mb-1 small">
+    <summary>
+        <strong>@hit.Rank.</strong> @hit.FileName p.@hit.PageStart@(hit.PageEnd != hit.PageStart ? $"–{hit.PageEnd}" : "")
+        <span class="text-muted">· @hit.Score.ToString("0.000")@(hit.RerankerScore is double rr ? $" · rerank {rr:0.00}" : "")</span>
+        <span class="@(Model.ChatRank == 0 ? "text-danger" : "text-muted")">@chatRankText</span>
+    </summary>
+    <div class="text-muted">@hit.Heading · <a asp-action="Document" asp-route-id="@hit.DocumentId">document</a> · <span class="font-monospace">@hit.ChunkId</span></div>
+    <pre class="mt-2 mb-0" style="white-space: pre-wrap">@hit.Content</pre>
+</details>

@@ -1,0 +1,91 @@
+@using AIToolbox.Web.Docs
+@model KnowledgeBaseForm
+@{
+    ViewData["Title"] = Model.IsNew ? "Add knowledge base" : "Edit knowledge base";
+    ViewData["DocsTab"] = "status";
+}
+
+<div class="page-heading">
+    <div>
+        <h1>@ViewData["Title"]</h1>
+        <p class="text-muted mb-0">One SharePoint library (or folder) that people can ask questions about.</p>
+    </div>
+</div>
+
+<partial name="~/Views/DocsAdmin/_Nav.cshtml" />
+
+<form asp-action="EditKnowledgeBase" method="post" class="card card-body" style="max-width: 52rem">
+    <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+    <input type="hidden" asp-for="IsNew" />
+    <input type="hidden" asp-for="ToolKey" />
+
+    <div class="row g-3">
+        <div class="col-md-4">
+            <label asp-for="KbKey" class="form-label"></label>
+            @if (Model.IsNew)
+            {
+                <input asp-for="KbKey" class="form-control" placeholder="techsupport" />
+            }
+            else
+            {
+                <input asp-for="KbKey" class="form-control" readonly />
+            }
+            <span asp-validation-for="KbKey" class="text-danger small"></span>
+        </div>
+        <div class="col-md-8">
+            <label asp-for="DisplayName" class="form-label"></label>
+            <input asp-for="DisplayName" class="form-control" placeholder="Controls Manuals" />
+            <span asp-validation-for="DisplayName" class="text-danger small"></span>
+        </div>
+        <div class="col-12">
+            <label asp-for="Description" class="form-label"></label>
+            <input asp-for="Description" class="form-control" placeholder="Shown to users in the knowledge-base picker" />
+        </div>
+        <div class="col-12">
+            <label asp-for="SiteUrl" class="form-label"></label>
+            <input asp-for="SiteUrl" class="form-control" placeholder="https://kochair.sharepoint.com/sites/ControlsEngineers" />
+            <span asp-validation-for="SiteUrl" class="text-danger small"></span>
+            <div class="form-text">The app registration needs a <code>Sites.Selected</code> read grant on this site; a kochair SharePoint admin adds it once per site.</div>
+        </div>
+        <div class="col-md-5">
+            <label asp-for="LibraryName" class="form-label"></label>
+            <input asp-for="LibraryName" class="form-control" />
+            <div class="form-text">The library's name ("Documents") or its URL segment ("Shared Documents").</div>
+        </div>
+        <div class="col-md-7">
+            <label asp-for="FolderPath" class="form-label"></label>
+            <input asp-for="FolderPath" class="form-control" placeholder="Controls Manuals" />
+            <div class="form-text">Subfolders are included.</div>
+        </div>
+        <div class="col-md-5">
+            <label asp-for="FileExtensions" class="form-label"></label>
+            <input asp-for="FileExtensions" class="form-control" />
+            <div class="form-text">Comma-separated, e.g. <code>.pdf, .docx</code></div>
+        </div>
+        <div class="col-md-4">
+            <label asp-for="SyncIntervalMinutes" class="form-label"></label>
+            <input asp-for="SyncIntervalMinutes" class="form-control" />
+            <span asp-validation-for="SyncIntervalMinutes" class="text-danger small"></span>
+        </div>
+        <div class="col-12">
+            <label asp-for="ModelNumberPattern" class="form-label"></label>
+            <input asp-for="ModelNumberPattern" class="form-control font-monospace" />
+            <span asp-validation-for="ModelNumberPattern" class="text-danger small"></span>
+            <div class="form-text">Model numbers (letters and digits, like TV-UCXP683T) are found automatically. Add a pattern only for formats that are missed.</div>
+        </div>
+        <div class="col-12 form-check ms-2">
+            <input asp-for="IsEnabled" class="form-check-input" />
+            <label asp-for="IsEnabled" class="form-check-label"></label>
+        </div>
+    </div>
+
+    @if (!Model.IsNew)
+    {
+        <div class="alert alert-secondary small mt-3 mb-0">Changing the site, library or folder clears the stored location and starts the next sync from scratch; documents outside the new location are removed from the index.</div>
+    }
+
+    <div class="mt-3 d-flex gap-2">
+        <button type="submit" class="btn btn-primary">Save</button>
+        <a asp-action="Index" class="btn btn-outline-secondary">Cancel</a>
+    </div>
+</form>

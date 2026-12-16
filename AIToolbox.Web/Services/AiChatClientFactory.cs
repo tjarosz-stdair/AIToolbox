@@ -24,13 +24,22 @@ public sealed class AiChatClientFactory : IAiChatClientFactory
     private const string UiIntentNamePrefix = "ui_";
     private const int MaxUiIntentsPerTurn = 2;
 
-    public IChatClient Create(AiProvider provider, Func<ToolStepEvent, CancellationToken, Task>? onToolStep = null)
+    public IChatClient Create(
+        AiProvider provider,
+        Func<ToolStepEvent, CancellationToken, Task>? onToolStep = null,
+        Func<IChatClient, IChatClient>? wrapProviderClient = null)
     {
-        var baseClient = new AiChatClient(
+        IChatClient baseClient = new AiChatClient(
             provider,
             _httpClientFactory,
             _secretProtector,
             _loggerFactory.CreateLogger<AiChatClient>());
+
+        // Sits between the tool-calling loop and the provider, so it sees every individual model call of a turn.
+        if (wrapProviderClient is not null)
+        {
+            baseClient = wrapProviderClient(baseClient);
+        }
 
         // A fresh IChatClient (and so a fresh closure below) is built per turn — SubmitTurnAsync
         // calls Create(...) once per SubmitTurnAsync call — so this counter naturally resets

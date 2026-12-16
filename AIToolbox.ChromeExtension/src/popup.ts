@@ -46,6 +46,12 @@ const openParserButton = document.querySelector("#openParser") as HTMLButtonElem
 const openParserHint = document.querySelector("#openParserHint") as HTMLElement;
 const openJobsButton = document.querySelector("#openJobs") as HTMLButtonElement;
 const openJobsHint = document.querySelector("#openJobsHint") as HTMLElement;
+const openDocsButton = document.querySelector("#openDocs") as HTMLButtonElement;
+const docsPanelTabIdsKey = "docsPanelTabIds";
+// Read up front: chrome.sidePanel.open() must run directly in the click handler, with no await before it.
+let activeTabId: number | undefined;
+void chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => { activeTabId = tab?.id; });
+versionLabel.textContent = `v${chrome.runtime.getManifest().version}`;
 const jobsCountBadge = document.querySelector("#jobsCountBadge") as HTMLElement;
 const jobsUpdated = document.querySelector("#jobsUpdated") as HTMLElement;
 const jobsList = document.querySelector("#jobsList") as HTMLElement;
@@ -95,6 +101,7 @@ openJobsButton.addEventListener("click", () => {
 
   showJobs();
 });
+openDocsButton.addEventListener("click", () => openDocsPanel());
 backButton.addEventListener("click", () => showTools());
 openWebButton.addEventListener("click", () => openProductParserWeb());
 refreshJobsButton.addEventListener("click", () => loadJobs(true));
@@ -262,6 +269,7 @@ async function signOut(): Promise<void> {
     openParserHint.textContent = "Sign in to parse, look up, copy.";
     openJobsButton.disabled = true;
     openJobsHint.textContent = "Sign in to view active jobs.";
+    openDocsButton.classList.add("hidden");
     renderJobs({ count: 0, jobs: [] });
     showTools();
   } catch (error) {
@@ -306,8 +314,51 @@ async function getToken(): Promise<string> {
   return response.token;
 }
 
+function openDocsPanel(): void {
+  const tabId = activeTabId;
+  if (tabId === undefined) {
+    showStatus("Couldn't find the current tab. Try again.");
+    return;
+  }
+
+  // Not awaited: open() only works inside the click's user gesture, and Chrome applies the two calls in order.
+  void chrome.sidePanel.setOptions({ tabId, path: "docs-panel.html", enabled: true });
+  chrome.sidePanel.open({ tabId })
+    .then(async () => {
+      const stored = await chrome.storage.session.get(docsPanelTabIdsKey);
+      const ids = (stored[docsPanelTabIdsKey] as number[] | undefined) || [];
+      if (!ids.includes(tabId)) {
+        await chrome.storage.session.set({ [docsPanelTabIdsKey]: [...ids, tabId] });
+      }
+      window.close();
+    })
+    .catch(error => showStatus(`Couldn't open Document Q&A: ${error instanceof Error ? error.message : String(error)}`, 6500));
+}
+
+/** Shows the Document Q&A entry only to people granted at least one knowledge base. */
+async function updateDocsEntry(): Promise<void> {
+  try {
+    const auth = await chrome.runtime.sendMessage({ type: "getAuthState" });
+    if (!auth?.signedIn) {
+      openDocsButton.classList.add("hidden");
+      return;
+    }
+
+    const tokenResponse = await chrome.runtime.sendMessage({ type: "getToken" });
+    const settings = await getSettings();
+    const response = await fetch(`${settings.apiBaseUrl}/api/docs/knowledge-bases`, {
+      headers: { Authorization: `Bearer ${tokenResponse.token}` }
+    });
+    const knowledgeBases = response.ok ? await response.json() as unknown[] : [];
+    openDocsButton.classList.toggle("hidden", knowledgeBases.length === 0);
+  } catch {
+    openDocsButton.classList.add("hidden");
+  }
+}
+
 function applySignedInIdentity(identity: string | undefined): void {
   signedIn = true;
+  void updateDocsEntry();
   authStatus.textContent = identity ? `Signed in: ${identity}` : "Signed in.";
   openParserButton.disabled = false;
   openParserHint.textContent = "Parse, look up, copy.";

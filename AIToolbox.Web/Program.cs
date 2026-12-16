@@ -3,6 +3,7 @@ using AIToolbox.Web.Authorization;
 using AIToolbox.Web.Configuration;
 using AIToolbox.Web.Controllers;
 using AIToolbox.Web.Data;
+using AIToolbox.Web.Docs;
 using AIToolbox.Web.Ductwork;
 using AIToolbox.Web.Hubs;
 using AIToolbox.Web.Security;
@@ -58,6 +59,7 @@ if (!string.IsNullOrWhiteSpace(dataProtectionOptions.KeysPath))
 }
 
 builder.Services.AddDuctwork(builder.Configuration);
+builder.Services.AddDocs(builder.Configuration);
 
 builder.Services.AddHttpClient("AiProviders", client =>
 {
@@ -429,6 +431,13 @@ app.UseSerilogRequestLogging(options =>
         {
             diagnosticContext.Set("ToolKey", "AICompare");
         }
+        else if (path.StartsWithSegments("/DocsChat", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/api/docs", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/embed/docs-chat", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/Admin/Docs", StringComparison.OrdinalIgnoreCase))
+        {
+            diagnosticContext.Set("ToolKey", DocsTool.ToolKey);
+        }
     };
 });
 
@@ -470,6 +479,7 @@ static DiagnosticLogLevel ConfigureSerilog(WebApplicationBuilder builder)
     Directory.CreateDirectory(basePath);
 
     const string outputTemplate = "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] [{SourceContext}] [{ToolKey}] [{UserEmail}] {Message:lj}{NewLine}{Exception}";
+    const string docsOutputTemplate = "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] [{SourceContext}] [{KbKey}] [{CorrelationId}] [{UserEmail}] {Message:lj}{NewLine}{Exception}";
 
     builder.Host.UseSerilog((context, services, loggerConfiguration) =>
     {
@@ -537,7 +547,21 @@ static DiagnosticLogLevel ConfigureSerilog(WebApplicationBuilder builder)
                     fileSizeLimitBytes: options.FileSizeLimitBytes,
                     rollOnFileSizeLimit: true,
                     shared: true,
-                    outputTemplate: outputTemplate));
+                    outputTemplate: outputTemplate))
+            // Document Q&A: chat turns and sync runs. Lines carry {KbKey} and {CorrelationId} (the turn id shown to the user),
+            // so a reported answer can be found here and in the admin trace viewer. Question text is not written here; it is
+            // kept only in the docs trace tables, under their retention period.
+            .WriteTo.Logger(lc => lc
+                .Filter.ByIncludingOnly(Matching.WithProperty<string>("ToolKey", value =>
+                    string.Equals(value, DocsTool.ToolKey, StringComparison.OrdinalIgnoreCase)))
+                .WriteTo.File(
+                    Path.Combine(basePath, DocsTool.ToolKey, "docs-chat-.log"),
+                    rollingInterval: RollingInterval.Day,
+                    retainedFileCountLimit: options.RetainedFileCountLimit,
+                    fileSizeLimitBytes: options.FileSizeLimitBytes,
+                    rollOnFileSizeLimit: true,
+                    shared: true,
+                    outputTemplate: docsOutputTemplate));
     });
 
     return diagnosticLogLevel;

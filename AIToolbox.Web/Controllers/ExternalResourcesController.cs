@@ -49,7 +49,8 @@ public sealed class ExternalResourcesController : Controller
         // Unlike Edit (where a blank SubscriptionKey legitimately means "keep the existing
         // secret"), there is no existing secret on Create -- nothing else stops a resource from
         // being saved with an empty (or, as happened here, accidentally garbled) credential.
-        if (string.IsNullOrWhiteSpace(model.SubscriptionKey))
+        // The SharePoint Graph app signs in with a certificate from the server's store, so it has no key to store.
+        if (UsesSecret(model.ResourceType) && string.IsNullOrWhiteSpace(model.SubscriptionKey))
         {
             ModelState.AddModelError(nameof(model.SubscriptionKey), "A subscription key/secret is required.");
         }
@@ -66,8 +67,11 @@ public sealed class ExternalResourcesController : Controller
         }
 
         var resource = ToResource(model);
-        resource.SecretCipherText = _secretProtector.Protect(model.SubscriptionKey);
-        resource.SecretLastUpdatedUtc = string.IsNullOrWhiteSpace(model.SubscriptionKey) ? null : DateTime.UtcNow;
+        if (UsesSecret(model.ResourceType))
+        {
+            resource.SecretCipherText = _secretProtector.Protect(model.SubscriptionKey);
+            resource.SecretLastUpdatedUtc = string.IsNullOrWhiteSpace(model.SubscriptionKey) ? null : DateTime.UtcNow;
+        }
 
         var id = await _resources.CreateAsync(resource, cancellationToken);
         TempData["StatusMessage"] = "External resource created.";
@@ -110,6 +114,8 @@ public sealed class ExternalResourcesController : Controller
         return RedirectToAction(nameof(Edit), new { id });
     }
 
+    private static bool UsesSecret(ExternalResourceType type) => type != ExternalResourceType.SharePointGraph;
+
     private async Task<bool> ResourceHasStoredSecretAsync(int id, CancellationToken cancellationToken)
     {
         var resource = await _resources.GetByIdAsync(id, cancellationToken);
@@ -139,6 +145,46 @@ public sealed class ExternalResourcesController : Controller
                     ModelState.AddModelError(nameof(model.BaseUrl), "A valid absolute base URL is required — include the scheme, e.g. https://calldata.example.com.");
                 }
                 break;
+
+            case ExternalResourceType.AzureDocumentIntelligence:
+            case ExternalResourceType.AzureOpenAiEmbeddings:
+            case ExternalResourceType.AzureAiSearch:
+                if (string.IsNullOrWhiteSpace(model.Endpoint)
+                    || !Uri.TryCreate(model.Endpoint, UriKind.Absolute, out var endpoint)
+                    || endpoint.Scheme != Uri.UriSchemeHttps)
+                {
+                    ModelState.AddModelError(nameof(model.Endpoint), "A valid https endpoint URL is required, as shown on the resource's Keys and Endpoint page.");
+                }
+                if (model.ResourceType == ExternalResourceType.AzureOpenAiEmbeddings && string.IsNullOrWhiteSpace(model.EmbeddingDeployment))
+                {
+                    ModelState.AddModelError(nameof(model.EmbeddingDeployment), "The embedding deployment name is required.");
+                }
+                if (model.ResourceType == ExternalResourceType.AzureOpenAiEmbeddings && model.EmbeddingDimensions is null)
+                {
+                    ModelState.AddModelError(nameof(model.EmbeddingDimensions), "Embedding dimensions are required.");
+                }
+                if (model.ResourceType == ExternalResourceType.AzureAiSearch
+                    && (string.IsNullOrWhiteSpace(model.SearchIndexName) || !System.Text.RegularExpressions.Regex.IsMatch(model.SearchIndexName.Trim(), "^[a-z0-9][a-z0-9-]{1,127}$")))
+                {
+                    ModelState.AddModelError(nameof(model.SearchIndexName), "An index name of lower-case letters, digits and hyphens is required.");
+                }
+                break;
+
+            case ExternalResourceType.SharePointGraph:
+                if (!Guid.TryParse(model.GraphTenantId, out _))
+                {
+                    ModelState.AddModelError(nameof(model.GraphTenantId), "The directory (tenant) ID must be a GUID.");
+                }
+                if (!Guid.TryParse(model.GraphClientId, out _))
+                {
+                    ModelState.AddModelError(nameof(model.GraphClientId), "The application (client) ID must be a GUID.");
+                }
+                if (string.IsNullOrWhiteSpace(model.CertificateThumbprint)
+                    || !System.Text.RegularExpressions.Regex.IsMatch(model.CertificateThumbprint.Replace(" ", string.Empty), "^[0-9A-Fa-f]{40}$"))
+                {
+                    ModelState.AddModelError(nameof(model.CertificateThumbprint), "The certificate thumbprint is 40 hexadecimal characters.");
+                }
+                break;
         }
     }
 
@@ -147,6 +193,20 @@ public sealed class ExternalResourcesController : Controller
         var configJson = model.ResourceType switch
         {
             ExternalResourceType.CallDataApi => JsonSerializer.Serialize(new { baseUrl = model.BaseUrl!.Trim() }),
+            ExternalResourceType.AzureDocumentIntelligence => JsonSerializer.Serialize(new { endpoint = model.Endpoint!.Trim() }),
+            ExternalResourceType.AzureOpenAiEmbeddings => JsonSerializer.Serialize(new
+            {
+                endpoint = model.Endpoint!.Trim(),
+                deployment = model.EmbeddingDeployment!.Trim(),
+                dimensions = model.EmbeddingDimensions!.Value
+            }),
+            ExternalResourceType.AzureAiSearch => JsonSerializer.Serialize(new { endpoint = model.Endpoint!.Trim(), indexName = model.SearchIndexName!.Trim() }),
+            ExternalResourceType.SharePointGraph => JsonSerializer.Serialize(new
+            {
+                tenantId = model.GraphTenantId!.Trim(),
+                clientId = model.GraphClientId!.Trim(),
+                certificateThumbprint = model.CertificateThumbprint!.Replace(" ", string.Empty).ToUpperInvariant()
+            }),
             // Non-null by this point -- ValidateTypeSpecificFields already rejected a blank
             // Region/Language for this branch and returned before ToResource is ever called.
             _ => JsonSerializer.Serialize(new { region = model.Region!.Trim(), language = model.Language!.Trim() })
@@ -194,6 +254,34 @@ public sealed class ExternalResourcesController : Controller
             if (doc.RootElement.TryGetProperty("baseUrl", out var baseUrlEl))
             {
                 model.BaseUrl = baseUrlEl.GetString();
+            }
+            if (doc.RootElement.TryGetProperty("endpoint", out var endpointEl))
+            {
+                model.Endpoint = endpointEl.GetString();
+            }
+            if (doc.RootElement.TryGetProperty("deployment", out var deploymentEl))
+            {
+                model.EmbeddingDeployment = deploymentEl.GetString();
+            }
+            if (doc.RootElement.TryGetProperty("dimensions", out var dimensionsEl) && dimensionsEl.TryGetInt32(out var dimensions))
+            {
+                model.EmbeddingDimensions = dimensions;
+            }
+            if (doc.RootElement.TryGetProperty("indexName", out var indexNameEl))
+            {
+                model.SearchIndexName = indexNameEl.GetString();
+            }
+            if (doc.RootElement.TryGetProperty("tenantId", out var tenantEl))
+            {
+                model.GraphTenantId = tenantEl.GetString();
+            }
+            if (doc.RootElement.TryGetProperty("clientId", out var clientEl))
+            {
+                model.GraphClientId = clientEl.GetString();
+            }
+            if (doc.RootElement.TryGetProperty("certificateThumbprint", out var thumbprintEl))
+            {
+                model.CertificateThumbprint = thumbprintEl.GetString();
             }
         }
         catch (JsonException)

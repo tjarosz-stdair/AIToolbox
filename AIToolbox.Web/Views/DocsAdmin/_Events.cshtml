@@ -1,0 +1,35 @@
+@using AIToolbox.Web.Docs
+@model IReadOnlyList<IngestEvent>
+<h2 class="h6">Events (@Model.Count)</h2>
+<div class="table-surface">
+    <table class="table table-sm align-middle mb-0 small">
+        <thead>
+            <tr><th>Time (UTC)</th><th>Level</th><th>Event</th><th>Document</th><th>Message</th><th>HTTP / request id</th></tr>
+        </thead>
+        <tbody>
+        @foreach (var e in Model)
+        {
+            var rowClass = e.Level == "Error" ? "table-danger" : e.Level == "Warning" ? "table-warning" : "";
+            <tr class="@rowClass">
+                <td class="text-nowrap">@e.CreatedUtc.ToString("MM-dd HH:mm:ss")</td>
+                <td>@e.Level</td>
+                <td>@e.EventType</td>
+                <td>
+                    @if (e.DocumentId is long documentId)
+                    {
+                        <a asp-action="Document" asp-route-id="@documentId">#@documentId</a>
+                    }
+                </td>
+                <td>
+                    @e.Message
+                    @if (!string.IsNullOrEmpty(e.Detail))
+                    {
+                        <details><summary class="text-muted">detail</summary><pre class="small mb-0" style="white-space: pre-wrap">@e.Detail</pre></details>
+                    }
+                </td>
+                <td class="text-nowrap">@e.HttpStatus <span class="font-monospace">@e.RequestId</span></td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</div>

@@ -16,7 +16,11 @@ public sealed class ExternalResourceFormViewModel
     public static IReadOnlyList<SelectListItem> ResourceTypeOptions { get; } = new[]
     {
         new SelectListItem("Azure Speech-to-Text", nameof(ExternalResourceType.AzureSpeech)),
-        new SelectListItem("Call Data API", nameof(ExternalResourceType.CallDataApi))
+        new SelectListItem("Call Data API", nameof(ExternalResourceType.CallDataApi)),
+        new SelectListItem("Azure Document Intelligence", nameof(ExternalResourceType.AzureDocumentIntelligence)),
+        new SelectListItem("Azure OpenAI embeddings", nameof(ExternalResourceType.AzureOpenAiEmbeddings)),
+        new SelectListItem("Azure AI Search", nameof(ExternalResourceType.AzureAiSearch)),
+        new SelectListItem("SharePoint (Microsoft Graph app)", nameof(ExternalResourceType.SharePointGraph))
     };
 
     public int Id { get; set; }
@@ -48,6 +52,38 @@ public sealed class ExternalResourceFormViewModel
     [StringLength(300)]
     [Display(Name = "Call Data API base URL")]
     public string? BaseUrl { get; set; }
+
+    // Used by AzureDocumentIntelligence, AzureOpenAiEmbeddings and AzureAiSearch.
+    [StringLength(300)]
+    [Display(Name = "Endpoint URL")]
+    public string? Endpoint { get; set; }
+
+    // AzureOpenAiEmbeddings only.
+    [StringLength(120)]
+    [Display(Name = "Embedding deployment name")]
+    public string? EmbeddingDeployment { get; set; }
+
+    [Range(256, 3072)]
+    [Display(Name = "Embedding dimensions")]
+    public int? EmbeddingDimensions { get; set; } = 3072;
+
+    // AzureAiSearch only.
+    [StringLength(128)]
+    [Display(Name = "Index name")]
+    public string? SearchIndexName { get; set; } = "docs-chunks";
+
+    // SharePointGraph only.
+    [StringLength(64)]
+    [Display(Name = "Directory (tenant) ID")]
+    public string? GraphTenantId { get; set; }
+
+    [StringLength(64)]
+    [Display(Name = "Application (client) ID")]
+    public string? GraphClientId { get; set; }
+
+    [StringLength(64)]
+    [Display(Name = "Certificate thumbprint")]
+    public string? CertificateThumbprint { get; set; }
 
     [DataType(DataType.Password)]
     [Display(Name = "Subscription key / secret")]

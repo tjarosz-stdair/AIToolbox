@@ -1,0 +1,51 @@
+@using AIToolbox.Web.Docs
+@model DocumentDetailModel
+@{
+    var d = Model.Document;
+    ViewData["Title"] = d.FileName;
+    ViewData["DocsTab"] = "documents";
+}
+
+<div class="page-heading">
+    <div>
+        <h1 class="h3">@d.FileName</h1>
+        <p class="text-muted mb-0">@d.KbKey › @d.FolderPath · <a href="@d.WebUrl" target="_blank" rel="noopener">open in SharePoint</a></p>
+    </div>
+    <div class="page-actions">
+        <form asp-action="Reindex" asp-route-id="@d.Id" method="post">
+            <button type="submit" class="btn btn-outline-primary">Re-index this document</button>
+        </form>
+    </div>
+</div>
+
+<partial name="~/Views/DocsAdmin/_Nav.cshtml" />
+
+<dl class="row small">
+    <dt class="col-sm-2">Status</dt><dd class="col-sm-10">@d.Status @d.StatusReason @(d.FailureCount > 0 ? $"(failed {d.FailureCount}×)" : "")</dd>
+    <dt class="col-sm-2">Title</dt><dd class="col-sm-10">@d.Title</dd>
+    <dt class="col-sm-2">Size · modified</dt><dd class="col-sm-10">@(d.SizeBytes is long size ? $"{size / 1024.0 / 1024.0:0.0} MB" : "") · @d.SourceModifiedUtc?.ToString("yyyy-MM-dd HH:mm") UTC</dd>
+    <dt class="col-sm-2">Pages</dt><dd class="col-sm-10">@d.PageCount pages, @d.TableCount tables, @d.ChunkCount chunks</dd>
+    <dt class="col-sm-2">Pages with no text</dt><dd class="col-sm-10 @((d.EmptyPageCount ?? 0) > 0 ? "text-warning" : "")">@(d.EmptyPageCount ?? 0) @(string.IsNullOrEmpty(d.EmptyPages) ? "" : $"(pages {d.EmptyPages}; likely images or bad scans, so their content can't be found)")</dd>
+    <dt class="col-sm-2">Model numbers</dt><dd class="col-sm-10 font-monospace">@d.ModelNumbers</dd>
+    <dt class="col-sm-2">Extraction</dt><dd class="col-sm-10">@d.ExtractModel · request <span class="font-monospace">@d.ExtractRequestId</span> · @d.ExtractCostUsd?.ToString("$0.0000") · @d.EmbeddingTokens embedding tokens</dd>
+    <dt class="col-sm-2">Versions</dt><dd class="col-sm-10 font-monospace">current @d.ETag · indexed @d.IndexedETag · @d.LastIndexedUtc?.ToString("yyyy-MM-dd HH:mm") UTC</dd>
+    <dt class="col-sm-2">Drive item</dt><dd class="col-sm-10 font-monospace">@d.DriveItemId</dd>
+</dl>
+
+@if (d.LastError is not null)
+{
+    <div class="alert alert-danger"><strong>Last error</strong><pre class="small mb-0" style="white-space: pre-wrap">@d.LastError</pre></div>
+}
+
+<h2 class="h6 mt-4">Chunks (@Model.Chunks.Count)</h2>
+@foreach (var c in Model.Chunks)
+{
+    <details class="border rounded p-2 mb-1 small">
+        <summary><span class="font-monospace">#@c.Ordinal</span> · pages @c.PageStart–@c.PageEnd · @c.Heading · ~@c.TokenEstimate tokens <span class="font-monospace text-muted">@c.ModelNumbers</span></summary>
+        <pre class="mt-2 mb-0" style="white-space: pre-wrap">@c.Content</pre>
+    </details>
+}
+
+<div class="mt-4">
+    <partial name="~/Views/DocsAdmin/_Events.cshtml" model="Model.Events" />
+</div>

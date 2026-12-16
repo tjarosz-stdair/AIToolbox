@@ -152,6 +152,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "refreshToken") {
+    // The server rejected the cached token (Document Q&A answered 401): skip the cache, refresh, and only then fall back to sign-in.
+    refreshAccessToken()
+      .then(refreshed => refreshed ?? getAccessToken())
+      .then(result => sendResponse(result))
+      .catch(error => sendResponse({ error: error instanceof Error ? error.message : String(error) }));
+    return true;
+  }
+
   if (message?.type === "getAuthState") {
     getCurrentAuthState()
       .then(result => sendResponse({ signedIn: Boolean(result), accountName: result?.accountName, accountUsername: result?.accountUsername }))
@@ -318,6 +327,7 @@ async function clearPicsearchSurfacesForTab(tabId: number): Promise<void> {
 
 chrome.tabs.onRemoved.addListener(tabId => {
   void clearPicsearchSurfacesForTab(tabId);
+  void removeDocsPanelTab(tabId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -341,6 +351,14 @@ chrome.sidePanel.onClosed.addListener(info => {
   if (info.tabId !== undefined) {
     openPanelTabIds.delete(info.tabId);
     void persistOpenPanelTabIds();
+    const tabId = info.tabId;
+    if (info.path?.includes("docs-panel.html")) {
+      // Document Q&A closed: hand the tab back to the P21 panel rule.
+      void removeDocsPanelTab(tabId)
+        .then(() => chrome.tabs.get(tabId))
+        .then(tab => updateP21PanelOptions(tabId, tab.url))
+        .catch(() => undefined);
+    }
   }
 });
 
@@ -676,9 +694,27 @@ async function persistOpenPanelTabIds(): Promise<void> {
   await chrome.storage.session.set({ [openPanelTabIdsKey]: Array.from(openPanelTabIds) });
 }
 
+// Tabs where the popup opened Document Q&A. Its panel works on any page, so navigating such a tab must not swap the panel
+// back to the P21 one or disable it. Written by popup.ts (which must open the panel inside its click handler), cleared here.
+const docsPanelTabIdsKey = "docsPanelTabIds";
+
+async function getDocsPanelTabIds(): Promise<number[]> {
+  const stored = await chrome.storage.session.get(docsPanelTabIdsKey);
+  return (stored[docsPanelTabIdsKey] as number[] | undefined) || [];
+}
+
+async function removeDocsPanelTab(tabId: number): Promise<void> {
+  const ids = await getDocsPanelTabIds();
+  if (ids.includes(tabId)) {
+    await chrome.storage.session.set({ [docsPanelTabIdsKey]: ids.filter(id => id !== tabId) });
+  }
+}
+
 async function updateP21PanelOptions(tabId: number, url: string | undefined): Promise<void> {
   try {
-    if (isP21Url(url)) {
+    if ((await getDocsPanelTabIds()).includes(tabId)) {
+      await chrome.sidePanel.setOptions({ tabId, path: "docs-panel.html", enabled: true });
+    } else if (isP21Url(url)) {
       await chrome.sidePanel.setOptions({ tabId, path: "sidepanel.html", enabled: true });
     } else {
       await chrome.sidePanel.setOptions({ tabId, enabled: false });

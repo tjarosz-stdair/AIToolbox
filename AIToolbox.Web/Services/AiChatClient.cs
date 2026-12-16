@@ -51,15 +51,48 @@ public sealed class AiChatClient : IChatClient
         using var response = await client.SendAsync(request, timeout.Token);
         var body = await response.Content.ReadAsStringAsync(timeout.Token);
 
+        var requestId = RequestIdOf(response);
         if (!response.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException(
-                $"AI provider '{_provider.DisplayName}' request failed: {(int)response.StatusCode} {response.ReasonPhrase}: {CreateExcerpt(body)}");
+            throw new AiProviderRequestException(
+                $"AI provider '{_provider.DisplayName}' request failed: {(int)response.StatusCode} {response.ReasonPhrase}: {CreateExcerpt(body)}",
+                (int)response.StatusCode,
+                requestId);
         }
 
-        return _provider.ProviderType == AiProviderType.Anthropic
+        var parsed = _provider.ProviderType == AiProviderType.Anthropic
             ? ParseAnthropicResponse(body)
             : ParseOpenAiResponse(body);
+
+        // For troubleshooting: the provider's own request id (to quote to the provider's support) and the HTTP status.
+        parsed.AdditionalProperties ??= new AdditionalPropertiesDictionary();
+        parsed.AdditionalProperties[HttpStatusProperty] = (int)response.StatusCode;
+        if (requestId is not null)
+        {
+            parsed.AdditionalProperties[RequestIdProperty] = requestId;
+        }
+
+        return parsed;
+    }
+
+    /// <summary>ChatResponse.AdditionalProperties key holding the provider's request id, when it sent one.</summary>
+    public const string RequestIdProperty = "aitoolbox.requestId";
+
+    /// <summary>ChatResponse.AdditionalProperties key holding the HTTP status of the provider call.</summary>
+    public const string HttpStatusProperty = "aitoolbox.httpStatus";
+
+    // Anthropic sends request-id; Azure OpenAI apim-request-id; OpenAI x-request-id.
+    private static string? RequestIdOf(HttpResponseMessage response)
+    {
+        foreach (var name in new[] { "request-id", "apim-request-id", "x-request-id" })
+        {
+            if (response.Headers.TryGetValues(name, out var values))
+            {
+                return values.FirstOrDefault();
+            }
+        }
+
+        return null;
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
@@ -420,6 +453,7 @@ public sealed class AiChatClient : IChatClient
         var responseMessage = new ChatMessage(ChatRole.Assistant, contents);
         return new ChatResponse(responseMessage)
         {
+            ResponseId = root.TryGetProperty("id", out var openAiId) ? openAiId.GetString() : null,
             ModelId = _provider.ModelName,
             FinishReason = MapOpenAiFinishReason(finishReasonText),
             Usage = ExtractOpenAiUsage(root)
@@ -460,6 +494,7 @@ public sealed class AiChatClient : IChatClient
         var responseMessage = new ChatMessage(ChatRole.Assistant, contents);
         return new ChatResponse(responseMessage)
         {
+            ResponseId = root.TryGetProperty("id", out var anthropicId) ? anthropicId.GetString() : null,
             ModelId = _provider.ModelName,
             FinishReason = MapAnthropicStopReason(stopReason),
             Usage = ExtractAnthropicUsage(root)
@@ -541,6 +576,7 @@ public sealed class AiChatClient : IChatClient
         {
             InputTokenCount = input,
             OutputTokenCount = output,
+            CachedInputTokenCount = TryGetInt(usage, "cache_read_input_tokens"),
             TotalTokenCount = input is null && output is null ? null : (input ?? 0) + (output ?? 0)
         };
     }
@@ -557,4 +593,11 @@ public sealed class AiChatClient : IChatClient
         const int maxLength = 800;
         return value.Length <= maxLength ? value : value[..maxLength];
     }
+}
+
+/// <summary>An AI provider call returned an error status. Carries the status and the provider's request id for troubleshooting.</summary>
+public sealed class AiProviderRequestException(string message, int httpStatus, string? requestId) : InvalidOperationException(message)
+{
+    public int HttpStatus { get; } = httpStatus;
+    public string? RequestId { get; } = requestId;
 }

@@ -1,0 +1,70 @@
+@using AIToolbox.Web.Docs
+@model DocumentListModel
+@{
+    ViewData["Title"] = "Documents";
+    ViewData["DocsTab"] = "documents";
+    string[] statuses = [DocumentStatus.Indexed, DocumentStatus.Pending, DocumentStatus.Failed, DocumentStatus.Skipped, DocumentStatus.Deleted];
+}
+
+<div class="page-heading">
+    <div>
+        <h1>Document inspector</h1>
+        <p class="text-muted mb-0">Is this manual in the index? Search by file name, folder or model number.</p>
+    </div>
+</div>
+
+<partial name="~/Views/DocsAdmin/_Nav.cshtml" />
+
+<form method="get" class="row g-2 align-items-end mb-3">
+    <div class="col-auto">
+        <label class="form-label small">Knowledge base</label>
+        <select name="kb" class="form-select form-select-sm">
+            @foreach (var kb in Model.Kbs)
+            {
+                <option value="@kb.KbKey" selected="@(kb.KbKey == Model.KbKey)">@kb.DisplayName</option>
+            }
+        </select>
+    </div>
+    <div class="col">
+        <label class="form-label small">File name, folder or model number</label>
+        <input name="q" value="@Model.Query" class="form-control form-control-sm" placeholder="TV-UCXP683T" />
+    </div>
+    <div class="col-auto">
+        <label class="form-label small">Status</label>
+        <select name="status" class="form-select form-select-sm">
+            <option value="">Any</option>
+            @foreach (var s in statuses)
+            {
+                <option value="@s" selected="@(s == Model.Status)">@s</option>
+            }
+        </select>
+    </div>
+    <div class="col-auto"><button class="btn btn-sm btn-primary" type="submit">Find</button></div>
+</form>
+
+<p class="small text-muted">@Model.Documents.Count document(s)@(Model.Documents.Count >= 300 ? " (first 300 shown; narrow the search)" : "").</p>
+
+<div class="table-surface">
+    <table class="table table-sm align-middle mb-0 small">
+        <thead>
+            <tr><th>File</th><th>Folder</th><th>Status</th><th class="text-end">Pages</th><th class="text-end">No-text pages</th><th class="text-end">Tables</th><th class="text-end">Chunks</th><th>Model numbers</th><th>Indexed (UTC)</th></tr>
+        </thead>
+        <tbody>
+        @foreach (var d in Model.Documents)
+        {
+            var statusClass = d.Status == DocumentStatus.Failed ? "text-bg-danger" : d.Status == DocumentStatus.Indexed ? "text-bg-success" : "text-bg-secondary";
+            <tr>
+                <td><a asp-action="Document" asp-route-id="@d.Id">@d.FileName</a></td>
+                <td class="text-muted">@d.FolderPath</td>
+                <td><span class="badge @statusClass">@d.Status</span> <span class="text-muted">@d.StatusReason</span></td>
+                <td class="text-end">@d.PageCount</td>
+                <td class="text-end @((d.EmptyPageCount ?? 0) > 0 ? "text-warning fw-bold" : "")">@d.EmptyPageCount</td>
+                <td class="text-end">@d.TableCount</td>
+                <td class="text-end">@d.ChunkCount</td>
+                <td class="font-monospace text-truncate" style="max-width: 18rem" title="@d.ModelNumbers">@d.ModelNumbers</td>
+                <td class="text-nowrap">@d.LastIndexedUtc?.ToString("yyyy-MM-dd HH:mm")</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</div>

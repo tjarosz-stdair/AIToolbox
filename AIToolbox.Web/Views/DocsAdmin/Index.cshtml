@@ -1,0 +1,64 @@
+@using AIToolbox.Web.Docs
+@model DocsStatusModel
+@{
+    ViewData["Title"] = "Document Q&A";
+    ViewData["DocsTab"] = "status";
+}
+
+<div class="page-heading">
+    <div>
+        <h1>Document Q&amp;A</h1>
+        <p class="text-muted mb-0">Knowledge bases indexed from SharePoint, their sync state, and troubleshooting.</p>
+    </div>
+    <div class="page-actions">
+        <a asp-action="EditKnowledgeBase" class="btn btn-primary">Add knowledge base</a>
+    </div>
+</div>
+
+<partial name="~/Views/DocsAdmin/_Nav.cshtml" />
+
+@if (Model.MissingResources.Count > 0)
+{
+    <div class="alert alert-warning">
+        <strong>Not configured yet.</strong> Add these on <a asp-controller="ExternalResources" asp-action="Index">External Resources</a> before syncing:
+        @string.Join(", ", Model.MissingResources)
+    </div>
+}
+
+@if (Model.Rows.Count == 0)
+{
+    <div class="alert alert-info">No knowledge bases yet. If the docs schema hasn't been created, set <code>Docs:RunMigrationsOnStartup</code> to true and restart.</div>
+}
+
+@foreach (var row in Model.Rows)
+{
+    <partial name="~/Views/DocsAdmin/_KbCard.cshtml" model="row" />
+}
+
+<h2 class="h5 mt-4">Recent sync runs</h2>
+<div class="table-surface">
+    <table class="table table-sm align-middle mb-0">
+        <thead>
+            <tr><th>Run</th><th>KB</th><th>Trigger</th><th>Started (UTC)</th><th>Status</th><th class="text-end">Seen</th><th class="text-end">Added</th><th class="text-end">Changed</th><th class="text-end">Deleted</th><th class="text-end">Failed</th><th class="text-end">Pages</th><th class="text-end">Cost</th></tr>
+        </thead>
+        <tbody>
+        @foreach (var run in Model.RecentRuns)
+        {
+            <tr>
+                <td><a asp-action="Run" asp-route-id="@run.Id">#@run.Id</a></td>
+                <td>@run.KbKey</td>
+                <td>@run.TriggerKind <span class="text-muted small">@run.RequestedBy</span></td>
+                <td>@run.StartedUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                <td>@run.Status</td>
+                <td class="text-end">@run.FilesSeen</td>
+                <td class="text-end">@run.Added</td>
+                <td class="text-end">@run.Changed</td>
+                <td class="text-end">@run.Deleted</td>
+                <td class="text-end">@run.Failed</td>
+                <td class="text-end">@run.PagesExtracted</td>
+                <td class="text-end">@((run.ExtractCostUsd + run.EmbeddingCostUsd).ToString("$0.00"))</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</div>

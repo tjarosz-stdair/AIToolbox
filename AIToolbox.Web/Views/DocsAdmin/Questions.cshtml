@@ -1,0 +1,116 @@
+@using AIToolbox.Web.Docs
+@model QuestionListModel
+@{
+    var isQueue = Model.Heading == "Failure queue";
+    ViewData["Title"] = Model.Heading;
+    ViewData["DocsTab"] = isQueue ? "failures" : "questions";
+    string[] outcomes = [TurnOutcome.Answered, TurnOutcome.NotFound, TurnOutcome.Clarifying, TurnOutcome.ValidatorReplaced, TurnOutcome.Error];
+    var f = Model.Filter;
+}
+
+<div class="page-heading">
+    <div>
+        <h1>@Model.Heading</h1>
+        <p class="text-muted mb-0">
+            @if (isQueue)
+            {
+                <text>Thumbs-down answers, answers the citation check replaced, and errors that haven't been triaged yet. Open one to see its trace and record the cause.</text>
+            }
+            else
+            {
+                <text>Every question asked, with its outcome, cost and feedback. A user's reference id is the turn id.</text>
+            }
+        </p>
+    </div>
+</div>
+
+<partial name="~/Views/DocsAdmin/_Nav.cshtml" />
+
+<form method="get" class="row g-2 align-items-end mb-3">
+    <div class="col-auto">
+        <label class="form-label small">Knowledge base</label>
+        <select name="kb" class="form-select form-select-sm">
+            <option value="">All</option>
+            @foreach (var kb in Model.Kbs)
+            {
+                <option value="@kb.KbKey" selected="@(kb.KbKey == f.KbKey)">@kb.DisplayName</option>
+            }
+        </select>
+    </div>
+    @if (!isQueue)
+    {
+        <div class="col-auto">
+            <label class="form-label small">User</label>
+            <input name="user" value="@f.UserEmail" class="form-control form-control-sm" />
+        </div>
+        <div class="col-auto">
+            <label class="form-label small">Outcome</label>
+            <select name="outcome" class="form-select form-select-sm">
+                <option value="">Any</option>
+                @foreach (var o in outcomes)
+                {
+                    <option value="@o" selected="@(o == f.Outcome)">@o</option>
+                }
+            </select>
+        </div>
+        <div class="col-auto">
+            <label class="form-label small">Last</label>
+            <select name="days" class="form-select form-select-sm">
+                @foreach (var d in new[] { 1, 7, 14, 30, 90, 180 })
+                {
+                    <option value="@d" selected="@(d == Model.Days)">@d days</option>
+                }
+            </select>
+        </div>
+        <div class="col-auto form-check ms-2">
+            <input type="checkbox" name="negative" value="true" class="form-check-input" id="negative" checked="@f.NegativeFeedbackOnly" />
+            <label for="negative" class="form-check-label small">Thumbs-down only</label>
+        </div>
+        <div class="col-auto form-check ms-2">
+            <input type="checkbox" name="untriaged" value="true" class="form-check-input" id="untriaged" checked="@f.UntriagedOnly" />
+            <label for="untriaged" class="form-check-label small">Untriaged only</label>
+        </div>
+    }
+    <div class="col-auto"><button class="btn btn-sm btn-primary" type="submit">Filter</button></div>
+</form>
+
+<form method="get" asp-action="OpenTurn" class="mb-3 d-flex gap-2" style="max-width: 32rem">
+    <input name="turnId" class="form-control form-control-sm font-monospace" placeholder="Open a reference id (turn id)" />
+    <button class="btn btn-sm btn-outline-secondary" type="submit">Open</button>
+</form>
+
+<p class="small text-muted">@Model.Turns.Count question(s)@(Model.Turns.Count >= f.Top ? $" (first {f.Top} shown)" : "").</p>
+
+<div class="table-surface">
+    <table class="table table-sm align-middle mb-0 small">
+        <thead>
+            <tr><th>When (UTC)</th><th>KB</th><th>User</th><th>Question</th><th>Outcome</th><th class="text-end">Searches</th><th class="text-end">Tokens in/out</th><th class="text-end">Cost</th><th class="text-end">Seconds</th><th>Feedback</th><th>Triage</th></tr>
+        </thead>
+        <tbody>
+        @foreach (var t in Model.Turns)
+        {
+            var outcomeClass = t.Outcome switch
+            {
+                TurnOutcome.Answered => "text-bg-success",
+                TurnOutcome.NotFound => "text-bg-secondary",
+                TurnOutcome.Clarifying => "text-bg-info",
+                _ => "text-bg-danger"
+            };
+            var feedback = t.Feedback switch { 1 => "👍", -1 => "👎", _ => "" };
+            <tr>
+                <td class="text-nowrap">@t.StartedUtc.ToString("MM-dd HH:mm")</td>
+                <td>@t.KbKey</td>
+                <td>@t.UserEmail <span class="text-muted">@t.Client</span></td>
+                <td><a asp-action="Question" asp-route-turnId="@t.TurnId">@(t.Question.Length > 140 ? t.Question[..140] + "…" : t.Question)</a></td>
+                <td><span class="badge @outcomeClass">@t.Outcome</span>@(t.ReplayOfTurnId is null ? "" : " replay")</td>
+                <td class="text-end">@t.SearchCallCount</td>
+                <td class="text-end">@t.InputTokens / @t.OutputTokens</td>
+                <td class="text-end">@t.CostUsd.ToString("$0.0000")</td>
+                <td class="text-end">@(((t.LatencyMs ?? 0) / 1000.0).ToString("0.0"))</td>
+                <td>@feedback <span class="text-muted">@t.FeedbackComment</span></td>
+                <td>@t.TriageCause</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</div>

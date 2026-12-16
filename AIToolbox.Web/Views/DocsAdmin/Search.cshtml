@@ -1,0 +1,63 @@
+@using AIToolbox.Web.Docs
+@model SearchTesterModel
+@{
+    ViewData["Title"] = "Search tester";
+    ViewData["DocsTab"] = "search";
+    SearchMode[] modes = [SearchMode.HybridSemantic, SearchMode.Keyword, SearchMode.Vector];
+    var chatRank = Model.Results?.GetValueOrDefault(SearchMode.HybridSemantic)?.ToDictionary(h => h.ChunkId, h => h.Rank) ?? new Dictionary<string, int>();
+}
+
+<div class="page-heading">
+    <div>
+        <h1>Search tester</h1>
+        <p class="text-muted mb-0">Runs a search exactly as the chatbot does, without asking the AI. If the right passage isn't near the top of the first column, the problem is search, not the model.</p>
+    </div>
+</div>
+
+<partial name="~/Views/DocsAdmin/_Nav.cshtml" />
+
+<form method="get" class="row g-2 align-items-end mb-3">
+    <div class="col-auto">
+        <label class="form-label small">Knowledge base</label>
+        <select name="kb" class="form-select form-select-sm">
+            @foreach (var kb in Model.Kbs)
+            {
+                <option value="@kb.KbKey" selected="@(kb.KbKey == Model.KbKey)">@kb.DisplayName</option>
+            }
+        </select>
+    </div>
+    <div class="col">
+        <label class="form-label small">Query</label>
+        <input name="q" value="@Model.Query" class="form-control form-control-sm" placeholder="number of inputs and outputs" />
+    </div>
+    <div class="col-auto">
+        <label class="form-label small">Model number filter (optional)</label>
+        <input name="modelNumber" value="@Model.ModelNumber" class="form-control form-control-sm font-monospace" placeholder="TV-UCXP683T" />
+    </div>
+    <div class="col-auto"><button class="btn btn-sm btn-primary" type="submit">Search</button></div>
+</form>
+
+@if (Model.Error is not null)
+{
+    <div class="alert alert-danger">@Model.Error</div>
+}
+
+@if (Model.Results is not null)
+{
+    <p class="small text-muted">@Model.EmbeddingTokens embedding tokens. The first column is what the chatbot uses (keyword + vector, re-ranked); the others show where each passage ranks on its own, with its rank in the first column in brackets.</p>
+    <div class="row g-3">
+        @foreach (var mode in modes)
+        {
+            var hits = Model.Results.GetValueOrDefault(mode) ?? [];
+            <div class="col-lg-4">
+                <h2 class="h6">@mode (@hits.Count)</h2>
+                @foreach (var hit in hits)
+                {
+                    int? rankInChat = mode == SearchMode.HybridSemantic ? null : chatRank.GetValueOrDefault(hit.ChunkId);
+                    (SearchHit Hit, int? ChatRank) item = (hit, rankInChat);
+                    <partial name="~/Views/DocsAdmin/_SearchHit.cshtml" model="item" />
+                }
+            </div>
+        }
+    </div>
+}

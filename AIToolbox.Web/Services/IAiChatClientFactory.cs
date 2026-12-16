@@ -17,5 +17,12 @@ public interface IAiChatClientFactory
     /// an NDJSON response can report live status ("Looking up part specs…") instead of a static
     /// placeholder for the whole (possibly multi-iteration) tool-calling loop.
     /// </param>
-    IChatClient Create(AiProvider provider, Func<ToolStepEvent, CancellationToken, Task>? onToolStep = null);
+    /// <param name="wrapProviderClient">
+    /// Optional wrapper placed directly around the provider client, beneath the tool-calling loop, so it sees each model call
+    /// of a turn one by one (Document Q&amp;A uses it to log every call's tokens, latency and request id).
+    /// </param>
+    IChatClient Create(
+        AiProvider provider,
+        Func<ToolStepEvent, CancellationToken, Task>? onToolStep = null,
+        Func<IChatClient, IChatClient>? wrapProviderClient = null);
 }
