@@ -106,7 +106,7 @@ public sealed class DocsIngestService(
 
     private async Task<SyncContext> PrepareAsync(KnowledgeBase kb, IngestRun run, CancellationToken ct)
     {
-        var graphApp = await resources.GetGraphAppAsync(ct);
+        var graphApp = await resources.GetGraphAppAsync(kb, ct);
         var extraction = await resources.GetDocumentIntelligenceAsync(ct);
         var embedding = await resources.GetEmbeddingsAsync(ct);
         var search = await resources.GetSearchAsync(ct);

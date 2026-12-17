@@ -33,6 +33,10 @@ public sealed class ExternalResourceFormViewModel
     [Display(Name = "Display name")]
     public string DisplayName { get; set; } = "Azure Speech-to-Text";
 
+    [StringLength(2000)]
+    [Display(Name = "Notes")]
+    public string? Notes { get; set; }
+
     // Only required/used when ResourceType == AzureSpeech -- enforced in the controller, not via
     // [Required], since which fields matter depends on the selected ResourceType. Must be a
     // nullable string, not just "no [Required] attribute" -- with <Nullable>enable</Nullable> on

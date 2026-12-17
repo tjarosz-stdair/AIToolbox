@@ -13,6 +13,8 @@ public sealed class KnowledgeBase
     public string? ModelNumberPattern { get; set; }
     public int SyncIntervalMinutes { get; set; } = 1440;
     public bool IsEnabled { get; set; }
+    /// <summary>The SharePoint (Graph) External Resource this knowledge base syncs with; each Microsoft 365 tenant has its own.</summary>
+    public int? GraphResourceId { get; set; }
     public string? SiteId { get; set; }
     public string? DriveId { get; set; }
     public string? FolderItemId { get; set; }

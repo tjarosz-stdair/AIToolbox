@@ -40,7 +40,13 @@
         @foreach (var resource in Model)
         {
             <tr>
-                <td>@resource.DisplayName</td>
+                <td>
+                    @resource.DisplayName
+                    @if (!string.IsNullOrWhiteSpace(resource.Notes))
+                    {
+                        <div class="small text-muted" style="white-space: pre-line; max-width: 40rem">@resource.Notes</div>
+                    }
+                </td>
                 <td>@resource.ResourceType</td>
                 <td>
                     @if (resource.IsEnabled)

@@ -45,7 +45,43 @@
             <label asp-for="SiteUrl" class="form-label"></label>
             <input asp-for="SiteUrl" class="form-control" placeholder="https://kochair.sharepoint.com/sites/ControlsEngineers" />
             <span asp-validation-for="SiteUrl" class="text-danger small"></span>
-            <div class="form-text">The app registration needs a <code>Sites.Selected</code> read grant on this site; a kochair SharePoint admin adds it once per site.</div>
+            <div class="form-text">The credential below needs a <code>Sites.Selected</code> read grant on this site; that tenant's SharePoint admin adds it once per site.</div>
+        </div>
+        <div class="col-12">
+            <label asp-for="GraphResourceId" class="form-label"></label>
+            @if (Model.GraphResources.Count == 0)
+            {
+                <div class="alert alert-warning small mb-0">
+                    No SharePoint (Graph) credential exists yet. Add one on <a asp-controller="ExternalResources" asp-action="Index">Admin &gt; External Resources</a>
+                    (tenant id, app id and certificate thumbprint of the app registration in the site's Microsoft 365 tenant), then come back.
+                </div>
+                <input type="hidden" asp-for="GraphResourceId" />
+            }
+            else
+            {
+                <select asp-for="GraphResourceId" class="form-select">
+                    <option value="">Choose the credential for this site's tenant…</option>
+                    @foreach (var resource in Model.GraphResources)
+                    {
+                        <option value="@resource.Id">@resource.DisplayName@(resource.IsEnabled ? "" : " (disabled)")</option>
+                    }
+                </select>
+                @if (Model.GraphResources.Any(r => !string.IsNullOrWhiteSpace(r.Notes)))
+                {
+                    <details class="small mt-2">
+                        <summary class="text-muted">What each credential can reach (from its notes)</summary>
+                        <dl class="mb-0 mt-2">
+                            @foreach (var resource in Model.GraphResources)
+                            {
+                                <dt>@resource.DisplayName</dt>
+                                <dd class="text-muted" style="white-space: pre-line">@(string.IsNullOrWhiteSpace(resource.Notes) ? "No notes." : resource.Notes)</dd>
+                            }
+                        </dl>
+                    </details>
+                }
+            }
+            <span asp-validation-for="GraphResourceId" class="text-danger small"></span>
+            <div class="form-text">Each Microsoft 365 tenant (kochair.com, stdair.com) has its own app registration. Pick the one registered in the tenant that owns this site.</div>
         </div>
         <div class="col-md-5">
             <label asp-for="LibraryName" class="form-label"></label>

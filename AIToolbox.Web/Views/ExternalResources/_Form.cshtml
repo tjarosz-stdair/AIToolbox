@@ -51,6 +51,7 @@
         <li>Install the certificate with its private key in the web server's <strong>LocalMachine\My</strong> store and give the app pool identity read access to the private key.</li>
     </ol>
     <p class="mb-0">There is no key to enter: the app signs in with that certificate.</p>
+    <p class="mb-0">Add one of these per Microsoft 365 tenant (for example kochair.com and stdair.com), then choose it on each knowledge base under Admin &gt; Document Q&amp;A.</p>
 </div>
 
 <form method="post" class="tool-surface">
@@ -83,7 +84,16 @@
                wrong branch after a post-back). Options are still the enum's name-string form
                (not Html.GetEnumSelectList's numeric form) so the toggle script below can match on
                the readable name that data-resource-type-field/-help also use. *@
-            <select asp-for="ResourceType" asp-items="ExternalResourceFormViewModel.ResourceTypeOptions" class="form-select" id="resourceTypeSelect"></select>
+            @if (Model.Id > 0)
+            {
+                @* Fixed once created: knowledge bases refer to a SharePoint credential by id. A disabled select isn't posted, so the hidden field carries it. *@
+                <select asp-for="ResourceType" asp-items="ExternalResourceFormViewModel.ResourceTypeOptions" class="form-select" id="resourceTypeSelect" disabled></select>
+                <input type="hidden" asp-for="ResourceType" />
+            }
+            else
+            {
+                <select asp-for="ResourceType" asp-items="ExternalResourceFormViewModel.ResourceTypeOptions" class="form-select" id="resourceTypeSelect"></select>
+            }
             <span asp-validation-for="ResourceType" class="text-danger"></span>
         </div>
 
@@ -91,6 +101,14 @@
             <label asp-for="DisplayName" class="form-label"></label>
             <input asp-for="DisplayName" class="form-control" />
             <span asp-validation-for="DisplayName" class="text-danger"></span>
+        </div>
+
+        <div class="mb-3 wide">
+            <label asp-for="Notes" class="form-label"></label>
+            <textarea asp-for="Notes" class="form-control" rows="4"
+                      placeholder="What this can reach and who manages it, e.g. tenant kochair.com; Sites.Selected read on ControlsEngineers; certificate expires 2027-12; owned by IT."></textarea>
+            <span asp-validation-for="Notes" class="text-danger"></span>
+            <div class="form-text">For admins only. Don't put keys, passwords or other secrets here: notes are stored and shown in plain text.</div>
         </div>
 
         <div class="mb-3" data-resource-type-field="AzureSpeech" style="@(Model.ResourceType == ExternalResourceType.AzureSpeech ? "" : "display:none;")">

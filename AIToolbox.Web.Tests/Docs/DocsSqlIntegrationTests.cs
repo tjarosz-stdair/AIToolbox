@@ -1,7 +1,13 @@
 using AIToolbox.Web.Configuration;
+using AIToolbox.Web.Controllers;
+using AIToolbox.Web.ViewModels;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using AIToolbox.Web.Data;
 using AIToolbox.Web.Docs;
 using AIToolbox.Web.Ductwork;
+using AIToolbox.Web.Models;
 using AIToolbox.Web.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.SqlClient;
@@ -70,6 +76,148 @@ public sealed class DocsSqlIntegrationTests : IAsyncLifetime
         Assert.Contains(report.Checks, c => c.Id == "kb.controls.enabled" && c.Level == CheckLevel.Warning);
         Assert.Contains(report.Checks, c => c.Id == "kb.controls.tool" && c.Detail.Contains("no AI provider") && c.Detail.Contains("nobody is granted"));
         Assert.DoesNotContain(report.Checks, c => c.Id.EndsWith(".unavailable"));
+    }
+
+    private DocsResources Resources() =>
+        new(new ExternalResourceRepository(Factory()), new DataProtectionSecretProtector(new EphemeralDataProtectionProvider()));
+
+    private Task<int> AddGraphCredentialAsync(string key, string tenantId, bool enabled = true) =>
+        new ExternalResourceRepository(Factory()).CreateAsync(new ExternalResource
+        {
+            ResourceKey = key,
+            ResourceType = ExternalResourceType.SharePointGraph,
+            DisplayName = key,
+            ConfigJson = $$"""{"tenantId":"{{tenantId}}","clientId":"client-{{key}}","certificateThumbprint":"00{{key}}"}""",
+            IsEnabled = enabled
+        }, _ct);
+
+    [Fact]
+    public async Task Migration_AssignsTheOnlySharePointCredential()
+    {
+        var only = await AddGraphCredentialAsync("kochair", "tenant-kochair");
+        await MigrateDocsAsync();
+        Assert.Equal(only, (await Repository().GetKnowledgeBaseAsync("controls", _ct))!.GraphResourceId);
+    }
+
+    [Fact]
+    public async Task Migration_LeavesCredentialUnset_WhenSeveralExist()
+    {
+        await AddGraphCredentialAsync("kochair", "tenant-kochair");
+        await AddGraphCredentialAsync("stdair", "tenant-stdair");
+        await MigrateDocsAsync();
+        Assert.Null((await Repository().GetKnowledgeBaseAsync("controls", _ct))!.GraphResourceId);
+    }
+
+    [Fact]
+    public async Task EachKnowledgeBase_UsesItsOwnSharePointCredential_AndNeverFallsBack()
+    {
+        await MigrateDocsAsync();
+        var kochair = await AddGraphCredentialAsync("kochair", "tenant-kochair");
+        var stdair = await AddGraphCredentialAsync("stdair", "tenant-stdair");
+        var repo = Repository();
+        var resources = Resources();
+
+        var controls = (await repo.GetKnowledgeBaseAsync("controls", _ct))!;
+        var unassigned = await Assert.ThrowsAsync<DocsNotConfiguredException>(() => resources.GetGraphAppAsync(controls, _ct));
+        Assert.Contains("no SharePoint credential", unassigned.Message);
+
+        controls.GraphResourceId = kochair;
+        await repo.SaveKnowledgeBaseAsync(controls, _ct);
+        await repo.SaveKnowledgeBaseAsync(new KnowledgeBase
+        {
+            KbKey = "stdairdocs", DisplayName = "STD Air docs", ToolKey = "DocsChat:Stdairdocs",
+            SiteUrl = "https://stdair.sharepoint.com/sites/Docs", LibraryName = "Documents", GraphResourceId = stdair
+        }, _ct);
+
+        Assert.Equal("tenant-kochair", (await resources.GetGraphAppAsync((await repo.GetKnowledgeBaseAsync("controls", _ct))!, _ct)).TenantId);
+        var stdairKb = (await repo.GetKnowledgeBaseAsync("stdairdocs", _ct))!;
+        Assert.Equal(stdair, stdairKb.GraphResourceId);
+        Assert.Equal("tenant-stdair", (await resources.GetGraphAppAsync(stdairKb, _ct)).TenantId);
+
+        // A disabled or deleted credential stops that knowledge base; the other tenant's credential is never used instead.
+        await using (var connection = new SqlConnection(ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var disable = connection.CreateCommand();
+            disable.CommandText = $"UPDATE dbo.ExternalResources SET IsEnabled = 0 WHERE Id = {stdair};";
+            await disable.ExecuteNonQueryAsync();
+        }
+
+        Assert.Contains("disabled", (await Assert.ThrowsAsync<DocsNotConfiguredException>(() => resources.GetGraphAppAsync(stdairKb, _ct))).Message);
+        stdairKb.GraphResourceId = 999_999;
+        Assert.Contains("no longer exists", (await Assert.ThrowsAsync<DocsNotConfiguredException>(() => resources.GetGraphAppAsync(stdairKb, _ct))).Message);
+
+        var report = await StatusChecks().RunAsync(_ct);
+        Assert.Contains(report.Checks, c => c.Id == "kb.controls.graph" && c.Level == CheckLevel.Ok && c.Title.Contains("kochair"));
+        Assert.Contains(report.Checks, c => c.Id == "kb.stdairdocs.graph" && c.Level == CheckLevel.Warning && c.Detail.Contains("disabled"));
+        Assert.Contains(report.Checks, c => c.Id == $"certificate.{kochair}" && c.Level == CheckLevel.Problem);
+        Assert.DoesNotContain(report.Checks, c => c.Id == $"certificate.{stdair}");
+    }
+
+    private sealed class NoTempData : ITempDataProvider
+    {
+        public IDictionary<string, object> LoadTempData(HttpContext context) => new Dictionary<string, object>();
+        public void SaveTempData(HttpContext context, IDictionary<string, object> values) { }
+    }
+
+    private ExternalResourcesController ResourcesController()
+    {
+        var context = new DefaultHttpContext();
+        return new ExternalResourcesController(new ExternalResourceRepository(Factory()), new DataProtectionSecretProtector(new EphemeralDataProtectionProvider()))
+        {
+            ControllerContext = new ControllerContext { HttpContext = context },
+            TempData = new TempDataDictionary(context, new NoTempData())
+        };
+    }
+
+    private static ExternalResourceFormViewModel GraphForm(string name, string? notes) => new()
+    {
+        ResourceType = ExternalResourceType.SharePointGraph,
+        DisplayName = name,
+        Notes = notes,
+        GraphTenantId = Guid.NewGuid().ToString(),
+        GraphClientId = Guid.NewGuid().ToString(),
+        CertificateThumbprint = new string('A', 40),
+        IsEnabled = true
+    };
+
+    [Fact]
+    public async Task ExternalResources_AllowOneSharePointCredentialPerTenant_WithNotes_ButOneOfOtherTypes()
+    {
+        var repository = new ExternalResourceRepository(Factory());
+
+        Assert.IsType<RedirectToActionResult>(await ResourcesController().Create(GraphForm("kochair SharePoint", "Sites.Selected read on ControlsEngineers"), _ct));
+        Assert.IsType<RedirectToActionResult>(await ResourcesController().Create(GraphForm("stdair SharePoint", null), _ct));
+
+        var graphs = (await repository.GetAllAsync(includeDisabled: true, _ct)).Where(r => r.ResourceType == ExternalResourceType.SharePointGraph).ToList();
+        Assert.Equal(2, graphs.Count);
+        Assert.Equal(2, graphs.Select(r => r.ResourceKey).Distinct().Count());
+        var kochair = graphs.Single(r => r.DisplayName == "kochair SharePoint");
+        Assert.Equal("Sites.Selected read on ControlsEngineers", kochair.Notes);
+        Assert.Null(graphs.Single(r => r.DisplayName == "stdair SharePoint").Notes);
+
+        // Editing keeps the key (knowledge bases point at the id, but the key must stay unique) and saves notes.
+        var edit = GraphForm("kochair SharePoint", "Tenant kochair.com\nCert expires 2027-12");
+        edit.Id = kochair.Id;
+        Assert.IsType<RedirectToActionResult>(await ResourcesController().Edit(kochair.Id, edit, _ct));
+        var edited = (await repository.GetByIdAsync(kochair.Id, _ct))!;
+        Assert.Equal(kochair.ResourceKey, edited.ResourceKey);
+        Assert.Equal("Tenant kochair.com\nCert expires 2027-12", edited.Notes);
+
+        // The type is fixed once created.
+        edit.ResourceType = ExternalResourceType.CallDataApi;
+        edit.BaseUrl = "https://example.com";
+        Assert.IsType<ViewResult>(await ResourcesController().Edit(kochair.Id, edit, _ct));
+        Assert.Equal(ExternalResourceType.SharePointGraph, (await repository.GetByIdAsync(kochair.Id, _ct))!.ResourceType);
+
+        // Every other type stays one-per-type: it is looked up as "the enabled one".
+        ExternalResourceFormViewModel Search() => new()
+        {
+            ResourceType = ExternalResourceType.AzureAiSearch, DisplayName = "Search", Endpoint = "https://search.example.com",
+            SearchIndexName = "docs-chunks", SubscriptionKey = "not-a-real-key", IsEnabled = true
+        };
+        Assert.IsType<RedirectToActionResult>(await ResourcesController().Create(Search(), _ct));
+        Assert.IsType<ViewResult>(await ResourcesController().Create(Search(), _ct));
     }
 
     public async Task DisposeAsync()

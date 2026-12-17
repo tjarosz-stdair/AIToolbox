@@ -54,6 +54,13 @@ public sealed class KnowledgeBaseForm
     public bool IsEnabled { get; set; }
 
     public string? ToolKey { get; set; }
+
+    [Required(ErrorMessage = "Choose the SharePoint credential for this site's Microsoft 365 tenant.")]
+    [Display(Name = "SharePoint credential")]
+    public int? GraphResourceId { get; set; }
+
+    /// <summary>The SharePoint (Graph) resources to choose from; filled by the controller, not posted.</summary>
+    public IReadOnlyList<ExternalResource> GraphResources { get; set; } = [];
 }
 
 public sealed record DocumentListModel(IReadOnlyList<KnowledgeBase> Kbs, string? KbKey, string? Query, string? Status, IReadOnlyList<DocsDocument> Documents);
@@ -93,6 +100,7 @@ public sealed class DocsAdminController(
     DocsRepository repository,
     DocsTraceRepository traces,
     DocsStatusChecks statusChecks,
+    DocsResources resources,
     DocsRetriever retriever,
     DocsChatService chat,
     IPlatformRepository platform,
@@ -136,7 +144,8 @@ public sealed class DocsAdminController(
                 User.GetEmailAddress(), string.Join(", ", result.Applied), string.Join(", ", result.AlreadyApplied));
             TempData["StatusMessage"] = result.Applied.Count == 0
                 ? "The database tables were already current."
-                : $"Database tables created (migration {string.Join(", ", result.Applied)}). The 'Controls Manuals' knowledge base was added, disabled.";
+                : $"Database tables updated (migration {string.Join(", ", result.Applied)} applied)."
+                  + (result.Applied.Contains(1) ? " The 'Controls Manuals' knowledge base was added, disabled." : "");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -166,11 +175,25 @@ public sealed class DocsAdminController(
     [HttpGet("KnowledgeBase")]
     public async Task<IActionResult> EditKnowledgeBase(string? kb, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(kb)) return View(Views + "KnowledgeBase.cshtml", new KnowledgeBaseForm { IsNew = true });
+        var graphResources = await resources.GetGraphResourcesAsync(ct);
+        if (string.IsNullOrWhiteSpace(kb))
+        {
+            // With a single SharePoint credential there's nothing to choose; with several, the admin must pick the site's tenant.
+            var enabled = graphResources.Where(r => r.IsEnabled).ToList();
+            return View(Views + "KnowledgeBase.cshtml", new KnowledgeBaseForm
+            {
+                IsNew = true,
+                GraphResourceId = enabled.Count == 1 ? enabled[0].Id : null,
+                GraphResources = graphResources
+            });
+        }
+
         var existing = await repository.GetKnowledgeBaseAsync(kb, ct);
         if (existing is null) return NotFound();
         return View(Views + "KnowledgeBase.cshtml", new KnowledgeBaseForm
         {
+            GraphResourceId = existing.GraphResourceId,
+            GraphResources = graphResources,
             KbKey = existing.KbKey,
             DisplayName = existing.DisplayName,
             Description = existing.Description,
@@ -200,6 +223,10 @@ public sealed class DocsAdminController(
             try { _ = new Regex(form.ModelNumberPattern, RegexOptions.None, TimeSpan.FromSeconds(1)); }
             catch (ArgumentException ex) { ModelState.AddModelError(nameof(form.ModelNumberPattern), ex.Message); }
         }
+
+        form.GraphResources = await resources.GetGraphResourcesAsync(ct);
+        if (form.GraphResourceId is int graphId && form.GraphResources.All(r => r.Id != graphId))
+            ModelState.AddModelError(nameof(form.GraphResourceId), "That SharePoint credential no longer exists; choose another.");
 
         var existing = form.IsNew ? null : await repository.GetKnowledgeBaseAsync(form.KbKey, ct);
         if (form.IsNew && await repository.GetKnowledgeBaseAsync(form.KbKey, ct) is not null)
@@ -232,7 +259,8 @@ public sealed class DocsAdminController(
             FileExtensions = form.FileExtensions.Trim(),
             ModelNumberPattern = string.IsNullOrWhiteSpace(form.ModelNumberPattern) ? null : form.ModelNumberPattern.Trim(),
             SyncIntervalMinutes = form.SyncIntervalMinutes,
-            IsEnabled = form.IsEnabled
+            IsEnabled = form.IsEnabled,
+            GraphResourceId = form.GraphResourceId
         }, ct);
 
         TempData["StatusMessage"] = form.IsNew

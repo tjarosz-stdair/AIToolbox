@@ -23,6 +23,10 @@ public sealed class ExternalResource
     [StringLength(150)]
     public string DisplayName { get; set; } = string.Empty;
 
+    /// <summary>Free-text admin notes: what this credential can reach (tenant, sites, grants), who owns it, renewal dates.</summary>
+    [StringLength(2000)]
+    public string? Notes { get; set; }
+
     public string? ConfigJson { get; set; }
 
     public string? SecretCipherText { get; set; }

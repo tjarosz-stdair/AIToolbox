@@ -91,9 +91,9 @@ public sealed class DocsStatusChecks(
 
     private async Task ResourcesAsync(List<StatusCheck> checks, CancellationToken ct)
     {
+        // Shared by every knowledge base: these are our own Azure resources, not tied to either Microsoft 365 tenant.
         (string Id, string Name, Func<CancellationToken, Task> Load)[] services =
         [
-            ("graph", "SharePoint (Graph) app registration", resources.GetGraphAppAsync),
             ("documentintelligence", "Azure Document Intelligence", resources.GetDocumentIntelligenceAsync),
             ("embeddings", "Azure OpenAI embeddings", resources.GetEmbeddingsAsync),
             ("search", "Azure AI Search", resources.GetSearchAsync)
@@ -113,20 +113,40 @@ public sealed class DocsStatusChecks(
 
         if (missing == 0)
         {
-            checks.Add(new StatusCheck("resources", "Azure and SharePoint", "All four services are configured", CheckLevel.Ok,
-                "Document Intelligence, embeddings, AI Search and SharePoint (Graph) are set on External Resources. Whether they accept the keys shows in the first sync run."));
+            checks.Add(new StatusCheck("resources", "Azure and SharePoint", "Document Intelligence, embeddings and AI Search are configured", CheckLevel.Ok,
+                "Shared by every knowledge base. Whether they accept the keys shows in the first sync run."));
         }
 
-        // The certificate is the step most likely to be half done: installed, but without the private key, or with a key the site can't read.
-        GraphAppSettings graph;
-        try { graph = await resources.GetGraphAppAsync(ct); }
-        catch (DocsNotConfiguredException) { return; }
+        // SharePoint: one app registration per Microsoft 365 tenant, each assigned to knowledge bases individually.
+        var graphResources = await resources.GetGraphResourcesAsync(ct);
+        if (graphResources.All(r => !r.IsEnabled))
+        {
+            checks.Add(new StatusCheck("resource.graph", "Azure and SharePoint", "SharePoint (Graph) app registration is not set up", CheckLevel.Problem,
+                graphResources.Count == 0 ? "No SharePoint (Graph) credential exists." : "Every SharePoint (Graph) credential is disabled.",
+                "Add one per Microsoft 365 tenant on Admin > External Resources (tenant id, app id, certificate thumbprint)."));
+            return;
+        }
 
-        checks.Add(CertificateCheck(graph.CertificateThumbprint));
+        foreach (var resource in graphResources.Where(r => r.IsEnabled))
+        {
+            GraphAppSettings graph;
+            try { graph = DocsResources.ReadGraphApp(resource); }
+            catch (DocsNotConfiguredException ex)
+            {
+                checks.Add(new StatusCheck($"resource.graph.{resource.Id}", "Azure and SharePoint", $"SharePoint credential '{resource.DisplayName}' is incomplete", CheckLevel.Problem,
+                    ex.Message, "Fix it on Admin > External Resources."));
+                continue;
+            }
+
+            // The certificate is the step most likely to be half done: installed, but without the private key, or with a key the site can't read.
+            checks.Add(CertificateCheck(resource, graph.CertificateThumbprint));
+        }
     }
 
-    private static StatusCheck CertificateCheck(string thumbprint)
+    private static StatusCheck CertificateCheck(ExternalResource resource, string thumbprint)
     {
+        var id = $"certificate.{resource.Id}";
+        var name = $"'{resource.DisplayName}'";
         try
         {
             using var certificate = GraphDriveClient.LoadCertificate(thumbprint);
@@ -138,19 +158,20 @@ public sealed class DocsStatusChecks(
             var expires = certificate.NotAfter.ToUniversalTime();
             var daysLeft = (expires - DateTime.UtcNow).TotalDays;
             return daysLeft < 0
-                ? new StatusCheck("certificate", "Azure and SharePoint", "The SharePoint certificate has expired", CheckLevel.Problem,
+                ? new StatusCheck(id, "Azure and SharePoint", $"The certificate for SharePoint credential {name} has expired", CheckLevel.Problem,
                     $"Expired {expires:yyyy-MM-dd}.", "Install a new certificate, upload it to the app registration and update the thumbprint.")
-                : new StatusCheck("certificate", "Azure and SharePoint", "The SharePoint certificate is installed and usable", CheckLevel.Ok,
-                    $"Found with a readable private key; expires {expires:yyyy-MM-dd}." + (daysLeft < 30 ? " Renew it soon." : ""));
+                : new StatusCheck(id, "Azure and SharePoint", $"SharePoint credential {name}: certificate installed and usable", CheckLevel.Ok,
+                    $"Found with a readable private key; expires {expires:yyyy-MM-dd}." + (daysLeft < 30 ? " Renew it soon." : ""),
+                    daysLeft < 30 ? "Install a new certificate, upload it to the app registration and update the thumbprint." : null);
         }
         catch (DocsNotConfiguredException ex)
         {
-            return new StatusCheck("certificate", "Azure and SharePoint", "The SharePoint certificate isn't installed on this server", CheckLevel.Problem,
+            return new StatusCheck(id, "Azure and SharePoint", $"The certificate for SharePoint credential {name} isn't installed on this server", CheckLevel.Problem,
                 ex.Message, "Import the .pfx (with its private key) into Local Computer > Personal on the web server.");
         }
         catch (CryptographicException ex)
         {
-            return new StatusCheck("certificate", "Azure and SharePoint", "The site can't use the SharePoint certificate's private key", CheckLevel.Problem,
+            return new StatusCheck(id, "Azure and SharePoint", $"The site can't use the private key of SharePoint credential {name}'s certificate", CheckLevel.Problem,
                 ex.Message, "In certlm.msc, right-click the certificate > All Tasks > Manage Private Keys, and give the app pool identity (IIS AppPool\\<pool name>) Read.");
         }
     }
@@ -166,6 +187,7 @@ public sealed class DocsStatusChecks(
             return;
         }
 
+        var graphResources = await resources.GetGraphResourcesAsync(ct);
         foreach (var kb in kbs)
         {
             var group = $"Knowledge base: {kb.DisplayName}";
@@ -173,6 +195,20 @@ public sealed class DocsStatusChecks(
             {
                 checks.Add(new StatusCheck($"kb.{kb.KbKey}.enabled", group, "Not enabled", CheckLevel.Warning,
                     "A disabled knowledge base is never synced or offered to users.", "Edit it and tick Enabled once the services above are set up."));
+            }
+
+            // Never another tenant's credential as a fallback: a knowledge base without its own can't sync.
+            try
+            {
+                await resources.GetGraphAppAsync(kb, ct);
+                var credential = graphResources.First(r => r.Id == kb.GraphResourceId);
+                checks.Add(new StatusCheck($"kb.{kb.KbKey}.graph", group, $"Syncs with SharePoint credential '{credential.DisplayName}'", CheckLevel.Ok,
+                    $"{kb.SiteUrl} is read with this app registration. If the site is in another Microsoft 365 tenant, the first sync fails with access denied."));
+            }
+            catch (DocsNotConfiguredException ex)
+            {
+                checks.Add(new StatusCheck($"kb.{kb.KbKey}.graph", group, "No usable SharePoint credential", kb.IsEnabled ? CheckLevel.Problem : CheckLevel.Warning,
+                    ex.Message, "Edit the knowledge base and choose the SharePoint credential registered in the site's Microsoft 365 tenant."));
             }
 
             var tool = await platform.GetToolAsync(kb.ToolKey, ct);

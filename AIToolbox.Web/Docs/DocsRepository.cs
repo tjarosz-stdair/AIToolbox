@@ -30,7 +30,7 @@ public sealed class DocsRepository(DocsDb db)
         var updated = await ExecuteAsync(connection, tx, """
             UPDATE docs.KnowledgeBases
                SET DisplayName = @name, Description = @desc, ToolKey = @tool, FileExtensions = @ext,
-                   ModelNumberPattern = @pattern, SyncIntervalMinutes = @interval, IsEnabled = @enabled,
+                   ModelNumberPattern = @pattern, SyncIntervalMinutes = @interval, IsEnabled = @enabled, GraphResourceId = @graph,
                    SiteId = CASE WHEN SiteUrl = @site AND LibraryName = @lib AND FolderPath = @folder THEN SiteId END,
                    DriveId = CASE WHEN SiteUrl = @site AND LibraryName = @lib AND FolderPath = @folder THEN DriveId END,
                    FolderItemId = CASE WHEN SiteUrl = @site AND LibraryName = @lib AND FolderPath = @folder THEN FolderItemId END,
@@ -42,8 +42,8 @@ public sealed class DocsRepository(DocsDb db)
         if (updated == 0)
         {
             await ExecuteAsync(connection, tx, """
-                INSERT INTO docs.KnowledgeBases (KbKey, DisplayName, Description, ToolKey, SiteUrl, LibraryName, FolderPath, FileExtensions, ModelNumberPattern, SyncIntervalMinutes, IsEnabled)
-                VALUES (@k, @name, @desc, @tool, @site, @lib, @folder, @ext, @pattern, @interval, @enabled);
+                INSERT INTO docs.KnowledgeBases (KbKey, DisplayName, Description, ToolKey, SiteUrl, LibraryName, FolderPath, FileExtensions, ModelNumberPattern, SyncIntervalMinutes, IsEnabled, GraphResourceId)
+                VALUES (@k, @name, @desc, @tool, @site, @lib, @folder, @ext, @pattern, @interval, @enabled, @graph);
                 INSERT INTO docs.SyncState (KbKey) VALUES (@k);
                 """, ct, KbParams(kb));
         }
@@ -64,7 +64,7 @@ public sealed class DocsRepository(DocsDb db)
     [
         P("@k", kb.KbKey), P("@name", kb.DisplayName), P("@desc", kb.Description), P("@tool", kb.ToolKey),
         P("@site", kb.SiteUrl), P("@lib", kb.LibraryName), P("@folder", kb.FolderPath ?? string.Empty),
-        P("@ext", kb.FileExtensions), P("@pattern", kb.ModelNumberPattern), P("@interval", kb.SyncIntervalMinutes), P("@enabled", kb.IsEnabled)
+        P("@ext", kb.FileExtensions), P("@pattern", kb.ModelNumberPattern), P("@interval", kb.SyncIntervalMinutes), P("@enabled", kb.IsEnabled), P("@graph", kb.GraphResourceId)
     ];
 
     public Task SaveResolvedLocationAsync(string kbKey, DriveLocation location, CancellationToken ct) =>
@@ -84,6 +84,7 @@ public sealed class DocsRepository(DocsDb db)
         ModelNumberPattern = r.StrN("ModelNumberPattern"),
         SyncIntervalMinutes = r.Int("SyncIntervalMinutes"),
         IsEnabled = r.Bool("IsEnabled"),
+        GraphResourceId = r.IntN("GraphResourceId"),
         SiteId = r.StrN("SiteId"),
         DriveId = r.StrN("DriveId"),
         FolderItemId = r.StrN("FolderItemId"),

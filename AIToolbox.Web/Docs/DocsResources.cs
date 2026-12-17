@@ -48,29 +48,37 @@ public sealed class DocsResources(IExternalResourceRepository resources, ISecret
             key!);
     }
 
-    public async Task<GraphAppSettings> GetGraphAppAsync(CancellationToken ct)
+    /// <summary>
+    /// The SharePoint (Graph) app registration a knowledge base syncs with. Each Microsoft 365 tenant (kochair.com, stdair.com)
+    /// has its own, so this is always the knowledge base's assigned resource: never "the first one", and never another tenant's
+    /// credential as a fallback, which would fail with a confusing 403 at best.
+    /// </summary>
+    public async Task<GraphAppSettings> GetGraphAppAsync(KnowledgeBase kb, CancellationToken ct)
     {
-        var (config, _) = await LoadAsync(ExternalResourceType.SharePointGraph, needsKey: false, ct);
-        return new GraphAppSettings(
-            RequiredString(config, "tenantId", ExternalResourceType.SharePointGraph),
-            RequiredString(config, "clientId", ExternalResourceType.SharePointGraph),
-            RequiredString(config, "certificateThumbprint", ExternalResourceType.SharePointGraph));
+        if (kb.GraphResourceId is not int id)
+            throw new DocsNotConfiguredException($"Knowledge base '{kb.DisplayName}' has no SharePoint credential chosen; edit it and pick one.");
+
+        var resource = await resources.GetByIdAsync(id, ct);
+        if (resource is null || resource.ResourceType != ExternalResourceType.SharePointGraph)
+            throw new DocsNotConfiguredException($"Knowledge base '{kb.DisplayName}' uses SharePoint credential #{id}, which no longer exists in Admin > External Resources; edit the knowledge base and pick another.");
+        if (!resource.IsEnabled)
+            throw new DocsNotConfiguredException($"Knowledge base '{kb.DisplayName}' uses SharePoint credential '{resource.DisplayName}', which is disabled in Admin > External Resources.");
+
+        return ReadGraphApp(resource);
     }
 
-    /// <summary>Which of the four resources are missing, for the status page. Empty when everything is configured.</summary>
-    public async Task<IReadOnlyList<string>> GetMissingAsync(CancellationToken ct)
-    {
-        var missing = new List<string>();
-        foreach (var check in new Func<CancellationToken, Task>[]
-                 {
-                     GetGraphAppAsync, GetDocumentIntelligenceAsync, GetEmbeddingsAsync, GetSearchAsync
-                 })
-        {
-            try { await check(ct); }
-            catch (DocsNotConfiguredException ex) { missing.Add(ex.Message); }
-        }
+    /// <summary>Every SharePoint (Graph) resource, enabled or not, for the knowledge-base form and the setup checklist.</summary>
+    public async Task<IReadOnlyList<ExternalResource>> GetGraphResourcesAsync(CancellationToken ct) =>
+        (await resources.GetAllAsync(includeDisabled: true, ct)).Where(r => r.ResourceType == ExternalResourceType.SharePointGraph).ToList();
 
-        return missing;
+    /// <summary>Reads one SharePoint (Graph) resource's tenant, app and certificate; throws <see cref="DocsNotConfiguredException"/> naming what's missing.</summary>
+    public static GraphAppSettings ReadGraphApp(ExternalResource resource)
+    {
+        var config = ParseConfig(resource);
+        string Field(string name) => config.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
+            ? value.GetString()!.Trim()
+            : throw new DocsNotConfiguredException($"SharePoint credential '{resource.DisplayName}' is missing '{name}' in its settings.");
+        return new GraphAppSettings(Field("tenantId"), Field("clientId"), Field("certificateThumbprint"));
     }
 
     private async Task<(JsonElement Config, string? Key)> LoadAsync(ExternalResourceType type, bool needsKey, CancellationToken ct)
@@ -78,15 +86,7 @@ public sealed class DocsResources(IExternalResourceRepository resources, ISecret
         var resource = await resources.GetEnabledByTypeAsync(type, ct)
             ?? throw new DocsNotConfiguredException($"No enabled '{type}' resource in Admin > External Resources.");
 
-        JsonElement config;
-        try
-        {
-            config = JsonDocument.Parse(string.IsNullOrWhiteSpace(resource.ConfigJson) ? "{}" : resource.ConfigJson).RootElement.Clone();
-        }
-        catch (JsonException)
-        {
-            throw new DocsNotConfiguredException($"The '{type}' resource's settings are not valid JSON; open and save it in Admin > External Resources.");
-        }
+        var config = ParseConfig(resource);
 
         string? key = null;
         if (needsKey)
@@ -97,6 +97,18 @@ public sealed class DocsResources(IExternalResourceRepository resources, ISecret
         }
 
         return (config, key);
+    }
+
+    private static JsonElement ParseConfig(ExternalResource resource)
+    {
+        try
+        {
+            return JsonDocument.Parse(string.IsNullOrWhiteSpace(resource.ConfigJson) ? "{}" : resource.ConfigJson).RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            throw new DocsNotConfiguredException($"The '{resource.DisplayName}' resource's settings are not valid JSON; open and save it in Admin > External Resources.");
+        }
     }
 
     private static string RequiredString(JsonElement config, string name, ExternalResourceType type) =>

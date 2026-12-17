@@ -59,14 +59,19 @@ public sealed class ExternalResourcesController : Controller
             return View(model);
         }
 
+        // Most types are looked up as "the enabled one of this type", so a second would be silently ignored. SharePoint is the
+        // exception: one app registration per Microsoft 365 tenant, each chosen by id on a Document Q&A knowledge base.
         var existing = await _resources.GetAllAsync(includeDisabled: true, cancellationToken);
-        if (existing.Any(r => r.ResourceType == model.ResourceType))
+        if (!AllowsMultiple(model.ResourceType) && existing.Any(r => r.ResourceType == model.ResourceType))
         {
             ModelState.AddModelError(string.Empty, "A resource of this type is already configured — edit it instead of adding a second one.");
             return View(model);
         }
 
         var resource = ToResource(model);
+        resource.ResourceKey = AllowsMultiple(model.ResourceType)
+            ? $"{model.ResourceType}-{Guid.NewGuid():N}"
+            : model.ResourceType.ToString();
         if (UsesSecret(model.ResourceType))
         {
             resource.SecretCipherText = _secretProtector.Protect(model.SubscriptionKey);
@@ -94,14 +99,28 @@ public sealed class ExternalResourcesController : Controller
             return BadRequest();
         }
 
+        var current = await _resources.GetByIdAsync(id, cancellationToken);
+        if (current is null)
+        {
+            return NotFound();
+        }
+
+        // The type can't change after creation: knowledge bases refer to a SharePoint credential by id, and every other type is
+        // limited to one row, which a type change could break.
+        if (model.ResourceType != current.ResourceType)
+        {
+            ModelState.AddModelError(nameof(model.ResourceType), "The resource type can't be changed. Add a new resource of the other type instead.");
+        }
+
         ValidateTypeSpecificFields(model);
         if (!ModelState.IsValid)
         {
-            model.HasStoredSecret = await ResourceHasStoredSecretAsync(id, cancellationToken);
+            model.HasStoredSecret = !string.IsNullOrWhiteSpace(current.SecretCipherText);
             return View(model);
         }
 
         var resource = ToResource(model);
+        resource.ResourceKey = current.ResourceKey;
         var updateSecret = model.ClearSecret || !string.IsNullOrWhiteSpace(model.SubscriptionKey);
         if (updateSecret)
         {
@@ -116,11 +135,7 @@ public sealed class ExternalResourcesController : Controller
 
     private static bool UsesSecret(ExternalResourceType type) => type != ExternalResourceType.SharePointGraph;
 
-    private async Task<bool> ResourceHasStoredSecretAsync(int id, CancellationToken cancellationToken)
-    {
-        var resource = await _resources.GetByIdAsync(id, cancellationToken);
-        return !string.IsNullOrWhiteSpace(resource?.SecretCipherText);
-    }
+    private static bool AllowsMultiple(ExternalResourceType type) => type == ExternalResourceType.SharePointGraph;
 
     /// <summary>Which fields matter depends on ResourceType, so [Required] alone can't express
     /// it — enforced here instead, mirroring the duplicate-type check already done inline.</summary>
@@ -215,9 +230,9 @@ public sealed class ExternalResourcesController : Controller
         return new ExternalResource
         {
             Id = model.Id,
-            ResourceKey = model.ResourceType.ToString(),
             ResourceType = model.ResourceType,
             DisplayName = model.DisplayName,
+            Notes = model.Notes,
             ConfigJson = configJson,
             IsEnabled = model.IsEnabled
         };
@@ -230,6 +245,7 @@ public sealed class ExternalResourcesController : Controller
             Id = resource.Id,
             ResourceType = resource.ResourceType,
             DisplayName = resource.DisplayName,
+            Notes = resource.Notes,
             Language = "en-US",
             IsEnabled = resource.IsEnabled,
             HasStoredSecret = !string.IsNullOrWhiteSpace(resource.SecretCipherText)

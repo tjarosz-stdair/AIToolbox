@@ -898,6 +898,11 @@ public sealed class DatabaseInitializer
                 ON dbo.ExternalResources(ResourceKey);
         END;
 
+        IF COL_LENGTH('dbo.ExternalResources', 'Notes') IS NULL
+        BEGIN
+            ALTER TABLE dbo.ExternalResources ADD Notes NVARCHAR(2000) NULL;
+        END;
+
         IF OBJECT_ID('dbo.Conversations', 'U') IS NULL
         BEGIN
             CREATE TABLE dbo.Conversations

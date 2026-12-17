@@ -20,7 +20,7 @@ public sealed class ExternalResourceRepository : IExternalResourceRepository
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT Id, ResourceKey, ResourceType, DisplayName, ConfigJson,
+            SELECT Id, ResourceKey, ResourceType, DisplayName, Notes, ConfigJson,
                    SecretCipherText, SecretLastUpdatedUtc, IsEnabled, CreatedUtc, UpdatedUtc
             FROM dbo.ExternalResources
             {(includeDisabled ? string.Empty : "WHERE IsEnabled = 1")}
@@ -41,7 +41,7 @@ public sealed class ExternalResourceRepository : IExternalResourceRepository
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, ResourceKey, ResourceType, DisplayName, ConfigJson,
+            SELECT Id, ResourceKey, ResourceType, DisplayName, Notes, ConfigJson,
                    SecretCipherText, SecretLastUpdatedUtc, IsEnabled, CreatedUtc, UpdatedUtc
             FROM dbo.ExternalResources
             WHERE Id = @Id;
@@ -59,7 +59,7 @@ public sealed class ExternalResourceRepository : IExternalResourceRepository
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT TOP (1) Id, ResourceKey, ResourceType, DisplayName, ConfigJson,
+            SELECT TOP (1) Id, ResourceKey, ResourceType, DisplayName, Notes, ConfigJson,
                    SecretCipherText, SecretLastUpdatedUtc, IsEnabled, CreatedUtc, UpdatedUtc
             FROM dbo.ExternalResources
             WHERE ResourceType = @ResourceType AND IsEnabled = 1
@@ -77,11 +77,11 @@ public sealed class ExternalResourceRepository : IExternalResourceRepository
         await using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO dbo.ExternalResources
-                (ResourceKey, ResourceType, DisplayName, ConfigJson, SecretCipherText,
+                (ResourceKey, ResourceType, DisplayName, Notes, ConfigJson, SecretCipherText,
                  SecretLastUpdatedUtc, IsEnabled, CreatedUtc, UpdatedUtc)
             OUTPUT INSERTED.Id
             VALUES
-                (@ResourceKey, @ResourceType, @DisplayName, @ConfigJson, @SecretCipherText,
+                (@ResourceKey, @ResourceType, @DisplayName, @Notes, @ConfigJson, @SecretCipherText,
                  @SecretLastUpdatedUtc, @IsEnabled, SYSUTCDATETIME(), SYSUTCDATETIME());
             """;
         AddResourceParameters(command, resource, updateSecret: true);
@@ -101,6 +101,7 @@ public sealed class ExternalResourceRepository : IExternalResourceRepository
               SET ResourceKey = @ResourceKey,
                   ResourceType = @ResourceType,
                   DisplayName = @DisplayName,
+                  Notes = @Notes,
                   ConfigJson = @ConfigJson,
                   SecretCipherText = @SecretCipherText,
                   SecretLastUpdatedUtc = @SecretLastUpdatedUtc,
@@ -113,6 +114,7 @@ public sealed class ExternalResourceRepository : IExternalResourceRepository
               SET ResourceKey = @ResourceKey,
                   ResourceType = @ResourceType,
                   DisplayName = @DisplayName,
+                  Notes = @Notes,
                   ConfigJson = @ConfigJson,
                   IsEnabled = @IsEnabled,
                   UpdatedUtc = SYSUTCDATETIME()
@@ -129,6 +131,7 @@ public sealed class ExternalResourceRepository : IExternalResourceRepository
         command.Parameters.AddWithValue("@ResourceKey", resource.ResourceKey.Trim());
         command.Parameters.AddWithValue("@ResourceType", resource.ResourceType.ToString());
         command.Parameters.AddWithValue("@DisplayName", resource.DisplayName.Trim());
+        command.Parameters.AddWithValue("@Notes", string.IsNullOrWhiteSpace(resource.Notes) ? DBNull.Value : resource.Notes.Trim());
         command.Parameters.AddWithValue("@ConfigJson", (object?)resource.ConfigJson ?? DBNull.Value);
         command.Parameters.AddWithValue("@IsEnabled", resource.IsEnabled);
 
@@ -153,6 +156,7 @@ public sealed class ExternalResourceRepository : IExternalResourceRepository
             ResourceKey = reader.GetRequiredString("ResourceKey"),
             ResourceType = resourceType,
             DisplayName = reader.GetRequiredString("DisplayName"),
+            Notes = reader.GetNullableString("Notes"),
             ConfigJson = reader.GetNullableString("ConfigJson"),
             SecretCipherText = reader.GetNullableString("SecretCipherText"),
             SecretLastUpdatedUtc = reader.GetNullableDateTime("SecretLastUpdatedUtc"),
