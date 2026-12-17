@@ -1,0 +1,45 @@
+@using AIToolbox.Web.Docs
+@using AIToolbox.Web.Ductwork
+@model DocsSetupReport
+@{
+    var open = Model.Checks.Where(c => c.Level != CheckLevel.Ok).ToList();
+    var done = Model.Checks.Where(c => c.Level == CheckLevel.Ok).ToList();
+}
+<div class="card mb-4">
+    <div class="card-body">
+        <h2 class="h5">
+            Setup
+            @if (open.Count == 0)
+            {
+                <span class="badge text-bg-success">Ready</span>
+            }
+            else
+            {
+                <span class="badge @(Model.Overall == CheckLevel.Problem ? "text-bg-danger" : "text-bg-warning")">@open.Count to do</span>
+            }
+        </h2>
+
+        @foreach (var check in open)
+        {
+            <partial name="~/Views/DocsAdmin/_SetupCheck.cshtml" model="check" />
+        }
+
+        @if (!Model.SchemaReady)
+        {
+            <form asp-action="ApplySchema" method="post" class="mt-2 mb-3" onsubmit="return confirm('Create the Document Q&A tables in the AI Toolbox database? Existing tables are not changed.');">
+                <button type="submit" class="btn btn-primary">Apply database schema</button>
+            </form>
+        }
+
+        @if (done.Count > 0)
+        {
+            <details class="small mt-2">
+                <summary class="text-muted">@done.Count check(s) passed</summary>
+                @foreach (var check in done)
+                {
+                    <partial name="~/Views/DocsAdmin/_SetupCheck.cshtml" model="check" />
+                }
+            </details>
+        }
+    </div>
+</div>

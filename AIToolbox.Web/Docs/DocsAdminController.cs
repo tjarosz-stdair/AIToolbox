@@ -4,16 +4,19 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AIToolbox.Web.Data;
+using AIToolbox.Web.Ductwork;
 using AIToolbox.Web.Models;
 using AIToolbox.Web.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Data.SqlClient;
 
 namespace AIToolbox.Web.Docs;
 
 public sealed record DocsStatusRow(KnowledgeBase Kb, SyncState? Sync, KbDocumentCounts? Counts, ToolDefinition? Tool, IngestRun? LastRun);
 
-public sealed record DocsStatusModel(IReadOnlyList<DocsStatusRow> Rows, IReadOnlyList<string> MissingResources, IReadOnlyList<IngestRun> RecentRuns);
+public sealed record DocsStatusModel(DocsSetupReport Setup, IReadOnlyList<DocsStatusRow> Rows, IReadOnlyList<IngestRun> RecentRuns);
 
 public sealed class KnowledgeBaseForm
 {
@@ -89,16 +92,21 @@ public sealed record UsageModel(IReadOnlyList<KnowledgeBase> Kbs, string? KbKey,
 public sealed class DocsAdminController(
     DocsRepository repository,
     DocsTraceRepository traces,
-    DocsResources resources,
+    DocsStatusChecks statusChecks,
     DocsRetriever retriever,
     DocsChatService chat,
-    IPlatformRepository platform) : Controller
+    IPlatformRepository platform,
+    IConfiguration configuration,
+    ILogger<DocsAdminController> logger) : Controller
 {
     private const string Views = "~/Views/DocsAdmin/";
 
     [HttpGet("")]
     public async Task<IActionResult> Index(CancellationToken ct)
     {
+        var setup = await statusChecks.RunAsync(ct);
+        if (!setup.SchemaReady) return View(Views + "Index.cshtml", new DocsStatusModel(setup, [], []));
+
         var kbs = await repository.GetKnowledgeBasesAsync(ct);
         var counts = await repository.GetCountsAsync(ct);
         var runs = await repository.GetRunsAsync(null, 15, ct);
@@ -109,7 +117,48 @@ public sealed class DocsAdminController(
                 await platform.GetToolAsync(kb.ToolKey, ct), runs.FirstOrDefault(r => r.KbKey == kb.KbKey)));
         }
 
-        return View(Views + "Index.cshtml", new DocsStatusModel(rows, await resources.GetMissingAsync(ct), runs));
+        return View(Views + "Index.cshtml", new DocsStatusModel(setup, rows, runs));
+    }
+
+    /// <summary>
+    /// Creates or updates the docs schema on an administrator's request: the same embedded, idempotent migrations that
+    /// Docs:RunMigrationsOnStartup would apply, without editing settings and restarting the site.
+    /// </summary>
+    [HttpPost("ApplySchema")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ApplySchema(CancellationToken ct)
+    {
+        try
+        {
+            var connectionString = configuration.GetConnectionString("AITools") ?? throw new InvalidOperationException("Missing ConnectionStrings:AITools.");
+            var result = await DocsMigrationService.CreateRunner().MigrateAsync(connectionString, ct);
+            logger.LogInformation("Docs schema applied from the admin page by {User}: applied {Applied}; already applied {Already}.",
+                User.GetEmailAddress(), string.Join(", ", result.Applied), string.Join(", ", result.AlreadyApplied));
+            TempData["StatusMessage"] = result.Applied.Count == 0
+                ? "The database tables were already current."
+                : $"Database tables created (migration {string.Join(", ", result.Applied)}). The 'Controls Manuals' knowledge base was added, disabled.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Applying the docs schema from the admin page failed.");
+            TempData["ErrorMessage"] = $"Applying the database tables failed: {ex.Message}" +
+                (ex is SqlException { Number: 262 or 2760 or 1088 or 15247 } ? " The site's SQL login needs permission to create schemas and tables (for example db_ddladmin) for this one step." : "");
+        }
+
+        return RedirectToAction(nameof(Index));
+    }
+
+    /// <summary>Any page that reaches a docs table before the schema exists goes back to the status page, which says what to do.</summary>
+    public override void OnActionExecuted(ActionExecutedContext context)
+    {
+        if (context.Exception is SqlException { Number: 208 } && context.ActionDescriptor.RouteValues["action"] != nameof(Index))
+        {
+            TempData["ErrorMessage"] = "The Document Q&A database tables don't exist yet. Apply them from the checklist below first.";
+            context.Result = RedirectToAction(nameof(Index));
+            context.ExceptionHandled = true;
+        }
+
+        base.OnActionExecuted(context);
     }
 
     // ---- Knowledge bases ----

@@ -14,3 +14,7 @@
 {
     <div class="alert alert-success">@statusMessage</div>
 }
+@if (TempData["ErrorMessage"] is string errorMessage)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}

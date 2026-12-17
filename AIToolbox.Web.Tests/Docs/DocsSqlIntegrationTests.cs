@@ -1,6 +1,9 @@
 using AIToolbox.Web.Configuration;
 using AIToolbox.Web.Data;
 using AIToolbox.Web.Docs;
+using AIToolbox.Web.Ductwork;
+using AIToolbox.Web.Security;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -33,7 +36,40 @@ public sealed class DocsSqlIntegrationTests : IAsyncLifetime
         }
 
         await new DatabaseInitializer(Factory(), Options.Create(new MicrosoftEntraOptions()), NullLogger<DatabaseInitializer>.Instance).InitializeAsync();
-        await DocsMigrationService.CreateRunner().MigrateAsync(ConnectionString);
+    }
+
+    private Task MigrateDocsAsync() => DocsMigrationService.CreateRunner().MigrateAsync(ConnectionString);
+
+    private DocsStatusChecks StatusChecks()
+    {
+        var docsDb = new DocsDb(Factory());
+        var resources = new DocsResources(new ExternalResourceRepository(Factory()), new DataProtectionSecretProtector(new EphemeralDataProtectionProvider()));
+        return new DocsStatusChecks(docsDb, new DocsRepository(docsDb), resources, new PlatformRepository(Factory()), Options.Create(new DocsOptions()));
+    }
+
+    [Fact]
+    public async Task StatusChecks_WithoutSchema_ExplainInsteadOfThrowing()
+    {
+        var report = await StatusChecks().RunAsync(_ct);
+
+        Assert.False(report.SchemaReady);
+        Assert.Equal(CheckLevel.Problem, report.Overall);
+        Assert.Contains(report.Checks, c => c.Id == "schema" && c.Level == CheckLevel.Problem && c.Fix!.Contains("Apply database schema"));
+        Assert.Equal(4, report.Checks.Count(c => c.Id.StartsWith("resource.") && c.Level == CheckLevel.Problem));
+        Assert.DoesNotContain(report.Checks, c => c.Id.EndsWith(".unavailable"));
+    }
+
+    [Fact]
+    public async Task StatusChecks_AfterSchema_ReportKnowledgeBaseSetup()
+    {
+        await MigrateDocsAsync();
+        var report = await StatusChecks().RunAsync(_ct);
+
+        Assert.True(report.SchemaReady);
+        Assert.Contains(report.Checks, c => c.Id == "schema" && c.Level == CheckLevel.Ok);
+        Assert.Contains(report.Checks, c => c.Id == "kb.controls.enabled" && c.Level == CheckLevel.Warning);
+        Assert.Contains(report.Checks, c => c.Id == "kb.controls.tool" && c.Detail.Contains("no AI provider") && c.Detail.Contains("nobody is granted"));
+        Assert.DoesNotContain(report.Checks, c => c.Id.EndsWith(".unavailable"));
     }
 
     public async Task DisposeAsync()
@@ -57,6 +93,7 @@ public sealed class DocsSqlIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task Migration_IsIdempotent_AndSeedsControlsKnowledgeBaseAndTool()
     {
+        await MigrateDocsAsync();
         var again = await DocsMigrationService.CreateRunner().MigrateAsync(ConnectionString);
         Assert.Empty(again.Applied);
 
@@ -74,6 +111,7 @@ public sealed class DocsSqlIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task KnowledgeBase_LocationChange_ClearsResolvedIdsAndDelta()
     {
+        await MigrateDocsAsync();
         var repo = Repository();
         await repo.SaveResolvedLocationAsync("controls", new DriveLocation("site", "drive", "folder"), _ct);
         await repo.SaveDeltaAsync("controls", "https://delta", "{}", _ct);
@@ -98,6 +136,7 @@ public sealed class DocsSqlIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task Sync_Claim_IsExclusive_UntilCompleted_AndRequestsAreCleared()
     {
+        await MigrateDocsAsync();
         var repo = Repository();
         await repo.RequestSyncAsync("controls", full: true, _ct);
         Assert.True((await repo.GetSyncStateAsync("controls", _ct))!.FullResyncRequested);
@@ -115,6 +154,7 @@ public sealed class DocsSqlIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task Documents_IndexAndReindex_StoreContentChunksAndCounts()
     {
+        await MigrateDocsAsync();
         var repo = Repository();
         var doc = new DocsDocument
         {
@@ -172,6 +212,7 @@ public sealed class DocsSqlIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task IngestRuns_AndEvents_RoundTrip_AndPurge()
     {
+        await MigrateDocsAsync();
         var repo = Repository();
         var runId = await repo.StartRunAsync("controls", "manual", "admin@example.com", _ct);
         await repo.AddEventAsync(new IngestEvent { RunId = runId, KbKey = "controls", Level = "Error", EventType = "GraphError", Message = "403", HttpStatus = 403, RequestId = "r" }, _ct);
@@ -190,6 +231,7 @@ public sealed class DocsSqlIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task Traces_SaveReadFilterFeedbackTriageUsageAndPurge()
     {
+        await MigrateDocsAsync();
         var traces = Traces();
         var trace = new QueryTrace
         {

@@ -81,6 +81,7 @@ public static class DocsServiceCollectionExtensions
         services.AddSingleton<EmbeddingClient>();
         services.AddSingleton<DocsSearchIndex>();
         services.AddScoped<DocsResources>();
+        services.AddScoped<DocsStatusChecks>();
         services.AddScoped<DocsIngestService>();
         services.AddScoped<DocsAccess>();
         services.AddScoped<DocsRetriever>();
@@ -209,8 +210,19 @@ public sealed class DocsAccess(DocsRepository repository, IPlatformRepository pl
         var access = await accessControl.GetAccessAsync(user, ct);
         if (!access.IsAllowed || string.IsNullOrWhiteSpace(access.Email)) return (null, []);
 
+        List<KnowledgeBase> knowledgeBases;
+        try
+        {
+            knowledgeBases = await repository.GetKnowledgeBasesAsync(ct);
+        }
+        catch (SqlException ex) when (ex.Number == 208)
+        {
+            // The docs schema hasn't been applied yet: the feature isn't set up, so nobody has a knowledge base to ask.
+            return (access.Email, []);
+        }
+
         var allowed = new List<KnowledgeBase>();
-        foreach (var kb in await repository.GetKnowledgeBasesAsync(ct))
+        foreach (var kb in knowledgeBases)
         {
             if (!kb.IsEnabled) continue;
             var tool = await platform.GetToolAsync(kb.ToolKey, ct);

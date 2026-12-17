@@ -1,0 +1,22 @@
+@using AIToolbox.Web.Ductwork
+@model StatusCheck
+@{
+    var (icon, css) = Model.Level switch
+    {
+        CheckLevel.Ok => ("✔", "text-success"),
+        CheckLevel.Info => ("ℹ", "text-info"),
+        CheckLevel.Warning => ("!", "text-warning"),
+        _ => ("✖", "text-danger")
+    };
+}
+<div class="d-flex gap-2 mb-2 small">
+    <div class="@css fw-bold" style="width: 1rem">@icon</div>
+    <div>
+        <div><span class="text-muted">@Model.Group ·</span> <strong>@Model.Title</strong></div>
+        <div>@Model.Detail</div>
+        @if (!string.IsNullOrEmpty(Model.Fix))
+        {
+            <div class="text-muted">To fix: @Model.Fix</div>
+        }
+    </div>
+</div>

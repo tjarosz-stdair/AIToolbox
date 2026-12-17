@@ -10,24 +10,26 @@
         <h1>Document Q&amp;A</h1>
         <p class="text-muted mb-0">Knowledge bases indexed from SharePoint, their sync state, and troubleshooting.</p>
     </div>
-    <div class="page-actions">
-        <a asp-action="EditKnowledgeBase" class="btn btn-primary">Add knowledge base</a>
-    </div>
+    @if (Model.Setup.SchemaReady)
+    {
+        <div class="page-actions">
+            <a asp-action="EditKnowledgeBase" class="btn btn-primary">Add knowledge base</a>
+        </div>
+    }
 </div>
 
 <partial name="~/Views/DocsAdmin/_Nav.cshtml" />
 
-@if (Model.MissingResources.Count > 0)
+<partial name="~/Views/DocsAdmin/_Setup.cshtml" model="Model.Setup" />
+
+@if (!Model.Setup.SchemaReady)
 {
-    <div class="alert alert-warning">
-        <strong>Not configured yet.</strong> Add these on <a asp-controller="ExternalResources" asp-action="Index">External Resources</a> before syncing:
-        @string.Join(", ", Model.MissingResources)
-    </div>
+    return;
 }
 
 @if (Model.Rows.Count == 0)
 {
-    <div class="alert alert-info">No knowledge bases yet. If the docs schema hasn't been created, set <code>Docs:RunMigrationsOnStartup</code> to true and restart.</div>
+    <div class="alert alert-info">No knowledge bases yet.</div>
 }
 
 @foreach (var row in Model.Rows)
