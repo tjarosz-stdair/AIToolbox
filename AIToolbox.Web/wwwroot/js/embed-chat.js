@@ -214,6 +214,9 @@
                 }
                 pendingIntents.delete(ack.intentId);
                 updateIntentChip(pending, ack.status, ack.detail);
+                if (typeof pending.onSettled === 'function') {
+                    pending.onSettled();
+                }
                 pushAckJournal(pending.name + ': ' + (ack.status || 'updated') + (ack.detail ? ' (' + ack.detail + ')' : ''));
             });
         }
@@ -659,6 +662,9 @@
 
         function sendTurn(text) {
             var epochAtSend = turnEpoch;
+            // UI intents the assistant issued this turn, kept so the reply can offer a
+            // "Show in BOM again" link that replays them without another model call.
+            var turnIntents = [];
             showThinking();
 
             var controller = ('AbortController' in window) ? new AbortController() : null;
@@ -692,17 +698,19 @@
                         // The local closure function, not window.AIToolboxEmbed.sendIntent — that
                         // indirection exists for external/console use, not for code already
                         // inside this same closure.
-                        sendIntent({
+                        var descriptor = {
                             name: message.name,
                             kind: message.kind,
                             surface: message.surface,
                             arguments: message.arguments
-                        });
+                        };
+                        turnIntents.push(descriptor);
+                        sendIntent(descriptor);
                         break;
                     case 'complete':
                         var completeDurationMs = elapsedSinceThinkingMs();
                         hideThinking();
-                        renderAssistantMessage(message.messageHtml, message.message, message.toolsUsed, completeDurationMs);
+                        renderAssistantMessage(message.messageHtml, message.message, message.toolsUsed, completeDurationMs, turnIntents);
                         finishTurn();
                         break;
                     case 'error':
@@ -821,7 +829,9 @@
 
         // ---- intents (transport only — nothing calls this yet; exposed for the broker/console) ----
 
-        function sendIntent(descriptor) {
+        // onSettled (optional) fires once the host acks the intent or the no-response timeout
+        // elapses -- lets a caller (the "Show in BOM again" replay) run intents one at a time.
+        function sendIntent(descriptor, onSettled) {
             var intentId = (window.crypto && window.crypto.randomUUID)
                 ? window.crypto.randomUUID()
                 : String(Date.now()) + '-' + Math.random().toString(36).slice(2);
@@ -832,7 +842,8 @@
                 kind: descriptor.kind,
                 surface: descriptor.surface,
                 turnEpoch: turnEpoch,
-                chipElement: null
+                chipElement: null,
+                onSettled: onSettled
             };
             pendingIntents.set(intentId, entry);
             entry.chipElement = renderIntentChip(entry);
@@ -851,6 +862,9 @@
                 if (pendingIntents.has(intentId)) {
                     pendingIntents.delete(intentId);
                     updateIntentChip(entry, 'no-response', 'the host page did not respond');
+                    if (typeof onSettled === 'function') {
+                        onSettled();
+                    }
                 }
             }, INTENT_TIMEOUT_MS);
 
@@ -906,7 +920,28 @@
             appendBubble('embed-message-user', textToHtml(text));
         }
 
-        function renderAssistantMessage(messageHtml, plainText, toolsUsed, durationMs) {
+        // Replays a turn's recorded UI intents against the host page, one at a time (each waits
+        // for the previous ack, so e.g. select-sales-package finishes before show-part runs).
+        // No model call -- the same descriptors the assistant originally issued.
+        function replayIntents(descriptors) {
+            var queue = descriptors.slice();
+            function next() {
+                if (queue.length === 0) {
+                    return;
+                }
+                sendIntent(queue.shift(), next);
+            }
+            next();
+        }
+
+        function replayLabel(descriptors) {
+            var bomRelated = descriptors.some(function (d) {
+                return d.name === 'ui_show_part' || d.name === 'ui_filter_bom' || d.name === 'ui_select_sales_package';
+            });
+            return bomRelated ? 'Show in BOM again' : 'Show in PIC Search again';
+        }
+
+        function renderAssistantMessage(messageHtml, plainText, toolsUsed, durationMs, intents) {
             // messageHtml is rendered server-side by IMarkdownRenderer (Markdig with HTML
             // disabled and a link-scheme allowlist) — the same pipeline already used for AI
             // Compare's responses. Fall back to escaped plain text only if it's ever missing
@@ -923,7 +958,19 @@
             if (footnoteParts.length > 0) {
                 html += '<span class="embed-message-footnote">' + footnoteParts.join(' · ') + '</span>';
             }
-            appendBubble('embed-message-assistant', html);
+            var bubble = appendBubble('embed-message-assistant', html);
+
+            if (Array.isArray(intents) && intents.length > 0) {
+                var replayable = intents.slice();
+                var link = document.createElement('button');
+                link.type = 'button';
+                link.className = 'embed-message-replay';
+                link.textContent = '↻ ' + replayLabel(replayable);
+                link.addEventListener('click', function () {
+                    replayIntents(replayable);
+                });
+                bubble.appendChild(link);
+            }
         }
 
         function renderAssistantError(text, durationMs) {

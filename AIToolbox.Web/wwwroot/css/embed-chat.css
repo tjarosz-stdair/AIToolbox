@@ -197,6 +197,24 @@ html, body {
     color: #868e96;
 }
 
+/* Muted footer link on a reply that navigated the host page; replays that navigation. */
+.embed-message-replay {
+    display: block;
+    margin-top: 0.15rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 0.7rem;
+    color: #868e96;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.embed-message-replay:hover,
+.embed-message-replay:focus-visible {
+    color: #495057;
+}
+
 .embed-intent-chip {
     align-self: flex-start;
     font-size: 0.75rem;
