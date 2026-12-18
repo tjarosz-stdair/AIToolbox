@@ -1,3 +1,4 @@
+using AIToolbox.Web.ArPayments;
 using System.Security.Claims;
 using AIToolbox.Web.Authorization;
 using AIToolbox.Web.Configuration;
@@ -60,6 +61,7 @@ if (!string.IsNullOrWhiteSpace(dataProtectionOptions.KeysPath))
 
 builder.Services.AddDuctwork(builder.Configuration);
 builder.Services.AddDocs(builder.Configuration);
+builder.Services.AddArPayments(builder.Configuration);
 
 builder.Services.AddHttpClient("AiProviders", client =>
 {

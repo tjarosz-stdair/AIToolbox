@@ -128,6 +128,12 @@ public sealed class DatabaseInitializer
                 ADD AllowedForDuctwork BIT NOT NULL CONSTRAINT DF_AiProviders_AllowedForDuctwork DEFAULT(0);
         END;
 
+        IF COL_LENGTH('dbo.AiProviders', 'AllowedForFinancialProcessing') IS NULL
+        BEGIN
+            ALTER TABLE dbo.AiProviders
+                ADD AllowedForFinancialProcessing BIT NOT NULL CONSTRAINT DF_AiProviders_AllowedForFinancialProcessing DEFAULT(0);
+        END;
+
         IF COL_LENGTH('dbo.AiProviders', 'GovernanceRoute') IS NULL
         BEGIN
             ALTER TABLE dbo.AiProviders ADD GovernanceRoute NVARCHAR(100) NULL;

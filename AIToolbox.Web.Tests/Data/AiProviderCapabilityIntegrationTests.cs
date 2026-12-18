@@ -76,6 +76,7 @@ public sealed class AiProviderCapabilityIntegrationTests : IAsyncLifetime
         var loaded = (await repository.GetByIdAsync(id))!;
         Assert.False(loaded.SupportsVision);
         Assert.False(loaded.AllowedForDuctwork);
+        Assert.False(loaded.AllowedForFinancialProcessing);
         Assert.Null(loaded.GovernanceRoute);
     }
 
@@ -90,7 +91,8 @@ public sealed class AiProviderCapabilityIntegrationTests : IAsyncLifetime
         await ExecAsync("""
             ALTER TABLE dbo.AiProviders DROP CONSTRAINT DF_AiProviders_SupportsVision;
             ALTER TABLE dbo.AiProviders DROP CONSTRAINT DF_AiProviders_AllowedForDuctwork;
-            ALTER TABLE dbo.AiProviders DROP COLUMN SupportsVision, AllowedForDuctwork, GovernanceRoute;
+            ALTER TABLE dbo.AiProviders DROP CONSTRAINT DF_AiProviders_AllowedForFinancialProcessing;
+            ALTER TABLE dbo.AiProviders DROP COLUMN SupportsVision, AllowedForDuctwork, AllowedForFinancialProcessing, GovernanceRoute;
             """);
 
         await InitializeSchemaAsync();
@@ -99,6 +101,7 @@ public sealed class AiProviderCapabilityIntegrationTests : IAsyncLifetime
         Assert.Equal("Old", loaded.DisplayName);
         Assert.False(loaded.SupportsVision);
         Assert.False(loaded.AllowedForDuctwork);
+        Assert.False(loaded.AllowedForFinancialProcessing);
         Assert.Null(loaded.GovernanceRoute);
     }
 
@@ -116,6 +119,7 @@ public sealed class AiProviderCapabilityIntegrationTests : IAsyncLifetime
             ModelName = "model-x",
             SupportsVision = true,
             AllowedForDuctwork = true,
+            AllowedForFinancialProcessing = true,
             GovernanceRoute = "  Microsoft Foundry  ",
             ApiKeyCipherText = "cipher"
         });
@@ -123,6 +127,7 @@ public sealed class AiProviderCapabilityIntegrationTests : IAsyncLifetime
         var created = (await repository.GetByIdAsync(id))!;
         Assert.True(created.SupportsVision);
         Assert.True(created.AllowedForDuctwork);
+        Assert.True(created.AllowedForFinancialProcessing);
         Assert.Equal("Microsoft Foundry", created.GovernanceRoute);
 
         // Update without touching the secret.

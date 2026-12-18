@@ -57,6 +57,9 @@ public sealed class ProviderFormViewModel
     [Display(Name = "Allowed for Ductwork")]
     public bool AllowedForDuctwork { get; set; }
 
+    [Display(Name = "Approved for financial processing")]
+    public bool AllowedForFinancialProcessing { get; set; }
+
     [StringLength(100)]
     [Display(Name = "Governance route")]
     public string? GovernanceRoute { get; set; }

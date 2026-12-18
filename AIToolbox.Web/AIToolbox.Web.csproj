@@ -25,6 +25,8 @@
   <ItemGroup>
     <!-- Document Q&A schema scripts, applied by DocsMigrationService through MigrationRunner (schema 'docs'). -->
     <EmbeddedResource Include="Docs\Migrations\*.sql" />
+    <!-- AR payment import schema scripts, applied by ArPaymentsMigrationService through MigrationRunner (schema 'arpay'). -->
+    <EmbeddedResource Include="ArPayments\Migrations\*.sql" />
   </ItemGroup>
 
   <ItemGroup>

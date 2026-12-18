@@ -51,6 +51,7 @@ public sealed class ProvidersController : Controller
                 provider.IsEnabled,
                 provider.SupportsVision,
                 provider.AllowedForDuctwork,
+                provider.AllowedForFinancialProcessing,
                 provider.GovernanceRoute,
                 ApiKeyConfigured = !string.IsNullOrWhiteSpace(provider.ApiKeyCipherText),
                 provider.ApiKeyLastUpdatedUtc
@@ -164,6 +165,7 @@ public sealed class ProvidersController : Controller
             IsEnabled = model.IsEnabled,
             SupportsVision = model.SupportsVision,
             AllowedForDuctwork = model.AllowedForDuctwork,
+            AllowedForFinancialProcessing = model.AllowedForFinancialProcessing,
             GovernanceRoute = string.IsNullOrWhiteSpace(model.GovernanceRoute) ? null : model.GovernanceRoute.Trim()
         };
     }
@@ -184,6 +186,7 @@ public sealed class ProvidersController : Controller
             IsEnabled = provider.IsEnabled,
             SupportsVision = provider.SupportsVision,
             AllowedForDuctwork = provider.AllowedForDuctwork,
+            AllowedForFinancialProcessing = provider.AllowedForFinancialProcessing,
             GovernanceRoute = provider.GovernanceRoute,
             HasStoredApiKey = !string.IsNullOrWhiteSpace(provider.ApiKeyCipherText)
         };

@@ -26,6 +26,17 @@ public static class AiProviderSnapshots
     }
 
     /// <summary>
+    /// A provider may see financial documents only when an administrator has approved it for financial processing
+    /// and it is enabled. Returns the reason it cannot, or null when it can.
+    /// </summary>
+    public static string? WhyNotUsableForFinancialProcessing(this AiProvider provider)
+    {
+        if (!provider.IsEnabled) return "The provider is disabled.";
+        if (!provider.AllowedForFinancialProcessing) return "The provider has not been approved for financial processing.";
+        return null;
+    }
+
+    /// <summary>
     /// A provider may carry Ductwork work only when an administrator has allowed it, it is enabled,
     /// and, if the work needs image input, it is vision-enabled and on a governed route.
     /// </summary>

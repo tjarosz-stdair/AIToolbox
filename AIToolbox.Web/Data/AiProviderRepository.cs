@@ -22,7 +22,7 @@ public sealed class AiProviderRepository : IAiProviderRepository
         command.CommandText = $"""
             SELECT Id, DisplayName, ProviderType, EndpointUrl, ModelName, ApiVersion,
                    ApiKeyCipherText, ApiKeyLastUpdatedUtc, ExtraHeadersJson, MaxOutputTokens, RequestTimeoutSeconds,
-                   IsEnabled, SupportsVision, AllowedForDuctwork, GovernanceRoute, CreatedUtc, UpdatedUtc
+                   IsEnabled, SupportsVision, AllowedForDuctwork, AllowedForFinancialProcessing, GovernanceRoute, CreatedUtc, UpdatedUtc
             FROM dbo.AiProviders
             {(includeDisabled ? string.Empty : "WHERE IsEnabled = 1")}
             ORDER BY DisplayName;
@@ -58,7 +58,7 @@ public sealed class AiProviderRepository : IAiProviderRepository
         command.CommandText = """
             SELECT Id, DisplayName, ProviderType, EndpointUrl, ModelName, ApiVersion,
                    ApiKeyCipherText, ApiKeyLastUpdatedUtc, ExtraHeadersJson, MaxOutputTokens, RequestTimeoutSeconds,
-                   IsEnabled, SupportsVision, AllowedForDuctwork, GovernanceRoute, CreatedUtc, UpdatedUtc
+                   IsEnabled, SupportsVision, AllowedForDuctwork, AllowedForFinancialProcessing, GovernanceRoute, CreatedUtc, UpdatedUtc
             FROM dbo.AiProviders
             WHERE Id = @Id;
             """;
@@ -76,12 +76,12 @@ public sealed class AiProviderRepository : IAiProviderRepository
             INSERT INTO dbo.AiProviders
                 (DisplayName, ProviderType, EndpointUrl, ModelName, ApiVersion, ApiKeyCipherText,
                  ApiKeyLastUpdatedUtc, ExtraHeadersJson, MaxOutputTokens, RequestTimeoutSeconds, IsEnabled,
-                 SupportsVision, AllowedForDuctwork, GovernanceRoute, CreatedUtc, UpdatedUtc)
+                 SupportsVision, AllowedForDuctwork, AllowedForFinancialProcessing, GovernanceRoute, CreatedUtc, UpdatedUtc)
             OUTPUT INSERTED.Id
             VALUES
                 (@DisplayName, @ProviderType, @EndpointUrl, @ModelName, @ApiVersion, @ApiKeyCipherText,
                  @ApiKeyLastUpdatedUtc, @ExtraHeadersJson, @MaxOutputTokens, @RequestTimeoutSeconds, @IsEnabled,
-                 @SupportsVision, @AllowedForDuctwork, @GovernanceRoute,
+                 @SupportsVision, @AllowedForDuctwork, @AllowedForFinancialProcessing, @GovernanceRoute,
                  SYSUTCDATETIME(), SYSUTCDATETIME());
             """;
         AddProviderParameters(command, provider, updateSecret: true);
@@ -111,6 +111,7 @@ public sealed class AiProviderRepository : IAiProviderRepository
                   IsEnabled = @IsEnabled,
                   SupportsVision = @SupportsVision,
                   AllowedForDuctwork = @AllowedForDuctwork,
+                  AllowedForFinancialProcessing = @AllowedForFinancialProcessing,
                   GovernanceRoute = @GovernanceRoute,
                   UpdatedUtc = SYSUTCDATETIME()
               WHERE Id = @Id;
@@ -128,6 +129,7 @@ public sealed class AiProviderRepository : IAiProviderRepository
                   IsEnabled = @IsEnabled,
                   SupportsVision = @SupportsVision,
                   AllowedForDuctwork = @AllowedForDuctwork,
+                  AllowedForFinancialProcessing = @AllowedForFinancialProcessing,
                   GovernanceRoute = @GovernanceRoute,
                   UpdatedUtc = SYSUTCDATETIME()
               WHERE Id = @Id;
@@ -151,6 +153,7 @@ public sealed class AiProviderRepository : IAiProviderRepository
         command.Parameters.AddWithValue("@IsEnabled", provider.IsEnabled);
         command.Parameters.AddWithValue("@SupportsVision", provider.SupportsVision);
         command.Parameters.AddWithValue("@AllowedForDuctwork", provider.AllowedForDuctwork);
+        command.Parameters.AddWithValue("@AllowedForFinancialProcessing", provider.AllowedForFinancialProcessing);
         command.Parameters.AddWithValue("@GovernanceRoute", (object?)provider.GovernanceRoute?.Trim() ?? DBNull.Value);
 
         if (updateSecret)
@@ -184,6 +187,7 @@ public sealed class AiProviderRepository : IAiProviderRepository
             IsEnabled = reader.GetRequiredBoolean("IsEnabled"),
             SupportsVision = reader.GetRequiredBoolean("SupportsVision"),
             AllowedForDuctwork = reader.GetRequiredBoolean("AllowedForDuctwork"),
+            AllowedForFinancialProcessing = reader.GetRequiredBoolean("AllowedForFinancialProcessing"),
             GovernanceRoute = reader.GetNullableString("GovernanceRoute"),
             CreatedUtc = reader.GetRequiredDateTime("CreatedUtc"),
             UpdatedUtc = reader.GetRequiredDateTime("UpdatedUtc")

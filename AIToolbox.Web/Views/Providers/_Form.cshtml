@@ -91,6 +91,11 @@
             <input asp-for="AllowedForDuctwork" class="form-check-input" />
             <label asp-for="AllowedForDuctwork" class="form-check-label"></label>
         </div>
+        <div class="form-check form-switch">
+            <input asp-for="AllowedForFinancialProcessing" class="form-check-input" />
+            <label asp-for="AllowedForFinancialProcessing" class="form-check-label"></label>
+            <div class="form-text">Lets the AR payment tool send remittance emails to this model. Approve only a model deployed inside your own cloud tenant (for example Azure AI Foundry), never a direct public API.</div>
+        </div>
         @if (Model.Id > 0)
         {
             <div class="form-check form-switch">

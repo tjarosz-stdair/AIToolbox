@@ -44,6 +44,12 @@ public sealed class AiProvider
     /// <summary>An administrator has approved this provider for Ductwork. Off by default.</summary>
     public bool AllowedForDuctwork { get; set; }
 
+    /// <summary>
+    /// An administrator has approved this provider to see financial documents (AR remittance emails and the like).
+    /// Intended for a model deployed inside the company's own cloud tenant so the data does not leave it. Off by default.
+    /// </summary>
+    public bool AllowedForFinancialProcessing { get; set; }
+
     /// <summary>Where requests are routed for data governance, for example "Microsoft Foundry".</summary>
     [StringLength(100)]
     public string? GovernanceRoute { get; set; }
