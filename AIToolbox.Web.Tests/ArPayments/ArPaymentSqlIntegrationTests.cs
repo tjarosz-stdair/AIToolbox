@@ -34,7 +34,7 @@ public sealed class ArPaymentSqlIntegrationTests : IAsyncLifetime
         }
 
         await new DatabaseInitializer(Factory(), Options.Create(new MicrosoftEntraOptions()), NullLogger<DatabaseInitializer>.Instance).InitializeAsync();
-        await ArPaymentsMigrationService.CreateRunner().MigrateAsync(ConnectionString);
+        await ArPaymentsSchema.CreateRunner().MigrateAsync(ConnectionString);
     }
 
     public async Task DisposeAsync()
@@ -66,7 +66,7 @@ public sealed class ArPaymentSqlIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task Migration_is_idempotent_and_seeds_the_tool_and_two_disabled_profiles()
     {
-        var again = await ArPaymentsMigrationService.CreateRunner().MigrateAsync(ConnectionString);
+        var again = await ArPaymentsSchema.CreateRunner().MigrateAsync(ConnectionString);
         Assert.Empty(again.Applied);
         Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.ToolDefinitions WHERE ToolKey = N'ArPaymentImport' AND IsEnabled = 0"));
 

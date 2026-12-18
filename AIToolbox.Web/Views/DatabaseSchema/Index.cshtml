@@ -1,0 +1,139 @@
+@using AIToolbox.Web.SchemaAdmin
+@model IReadOnlyList<SchemaStatus>
+@{
+    ViewData["Title"] = "Database Updates";
+}
+
+<div class="page-heading">
+    <div>
+        <h1>Database Updates</h1>
+        <p class="text-muted mb-0">
+            Each feature keeps its tables in its own schema. New versions of the app can come with database changes; nothing is applied
+            until you press Apply here. Every change is additive (new tables and columns); a failed apply is rolled back.
+        </p>
+    </div>
+</div>
+
+@if (TempData["StatusMessage"] is string statusMessage)
+{
+    <div class="alert alert-success">@statusMessage</div>
+}
+@if (TempData["ErrorMessage"] is string errorMessage)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+<div class="alert alert-light border small">
+    <strong>Applied automatically at startup, not listed below:</strong> small changes to AI Toolbox's core tables (for example the
+    <em>Approved for financial processing</em> column on AI providers) are added by the startup check the first time the new version runs.
+    They only add missing columns and never change existing rows.
+</div>
+
+@foreach (var s in Model)
+{
+    var d = s.Definition;
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+                <div>
+                    <h2 class="h5 mb-1">
+                        @d.Title
+                        @if (s.Error is not null)
+                        {
+                            <span class="badge text-bg-danger">Can't read</span>
+                        }
+                        else if (s.IsCurrent)
+                        {
+                            <span class="badge text-bg-success">Up to date</span>
+                        }
+                        else if (s.PendingCount > 0)
+                        {
+                            <span class="badge text-bg-warning">@s.PendingCount to apply</span>
+                        }
+                        @if (s.ChangedCount > 0)
+                        {
+                            <span class="badge text-bg-danger">@s.ChangedCount changed after applying</span>
+                        }
+                        @if (s.UnknownInDatabase.Count > 0)
+                        {
+                            <span class="badge text-bg-secondary">Database is newer than this app</span>
+                        }
+                    </h2>
+                    <p class="text-muted mb-0">@d.Purpose</p>
+                </div>
+
+                @if (s.PendingCount > 0 && d.ApplyAllowed)
+                {
+                    <form asp-action="Apply" method="post" onsubmit="return confirm('Apply @s.PendingCount database change(s) for @d.Title now? Each is added in order and rolled back if it fails.');">
+                        <input type="hidden" name="schema" value="@d.Key" />
+                        <button type="submit" class="btn btn-primary">Apply @s.PendingCount pending</button>
+                    </form>
+                }
+            </div>
+
+            @if (s.Error is not null)
+            {
+                <div class="text-danger small mt-2">@s.Error</div>
+            }
+
+            @if (s.PendingCount > 0 && !d.ApplyAllowed)
+            {
+                <div class="alert alert-warning small mt-3 mb-0">@d.ApplyBlockedReason</div>
+            }
+
+            @if (s.ChangedCount > 0)
+            {
+                <div class="alert alert-danger small mt-3 mb-0">
+                    A script that was already applied has been edited since. Nothing further will be applied for this feature until that is
+                    resolved: restore the original script and add a new migration instead.
+                </div>
+            }
+
+            @if (s.UnknownInDatabase.Count > 0)
+            {
+                <div class="alert alert-secondary small mt-3 mb-0">
+                    The database holds migration(s) this version of the app does not know (@string.Join(", ", s.UnknownInDatabase)). The app may be older than the database; deploy the matching version.
+                </div>
+            }
+
+            <div class="table-responsive mt-3">
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                        <tr><th style="width:5rem">#</th><th style="width:9rem">Status</th><th>What it does</th><th>Why it is needed</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in s.Rows)
+                        {
+                            <tr>
+                                <td>@r.Version.ToString("D4")</td>
+                                <td>
+                                    @switch (r.State)
+                                    {
+                                        case MigrationState.Applied:
+                                            <span class="badge text-bg-success">Applied</span>
+                                            <div class="text-muted small">@r.AppliedUtc?.ToString("yyyy-MM-dd HH:mm") UTC</div>
+                                            break;
+                                        case MigrationState.Pending:
+                                            <span class="badge text-bg-warning">Pending</span>
+                                            break;
+                                        default:
+                                            <span class="badge text-bg-danger">Changed</span>
+                                            break;
+                                    }
+                                </td>
+                                <td>
+                                    @(r.Note?.Summary ?? "No description written yet.")
+                                    <details class="small mt-1">
+                                        <summary class="text-muted">View script (@r.Name)</summary>
+                                        <pre class="bg-light border rounded p-2 mt-1 mb-0" style="max-height:20rem;overflow:auto;white-space:pre-wrap">@r.Sql</pre>
+                                    </details>
+                                </td>
+                                <td>@r.Note?.Why</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}

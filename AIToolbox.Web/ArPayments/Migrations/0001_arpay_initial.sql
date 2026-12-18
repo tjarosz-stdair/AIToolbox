@@ -1,5 +1,5 @@
 -- AR payment import: per-domain profiles and defaults, deposit-number counters, payer-to-customer aliases, and an audit/duplicate-guard table.
--- Applied by ArPaymentsMigrationService (ArPayments:RunMigrationsOnStartup) through MigrationRunner with schema 'arpay'.
+-- Applied by an administrator on Admin > Database Updates, through MigrationRunner with schema 'arpay'.
 -- Additive only: a new schema, plus one disabled ToolDefinitions row and two disabled profiles whose account numbers are left blank.
 
 -- One row per company/domain group. The signed-in user's email domain picks the profile; no matching profile means no access.

@@ -98,5 +98,14 @@
             <strong>Retention Settings</strong>
             <span>How long full chat conversation transcripts are kept after they close.</span>
         </a>
+        <a class="admin-tile" asp-controller="DatabaseSchema" asp-action="Index">
+            <strong>Database Updates
+                @if (ViewData["PendingSchemaChanges"] is int pendingSchema && pendingSchema > 0)
+                {
+                    <span class="badge text-bg-warning">@pendingSchema pending</span>
+                }
+            </strong>
+            <span>Pending database changes for each feature: what they do, why they are needed, and an Apply button.</span>
+        </a>
     </div>
 </div>

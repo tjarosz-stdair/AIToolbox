@@ -61,7 +61,8 @@ if (!string.IsNullOrWhiteSpace(dataProtectionOptions.KeysPath))
 
 builder.Services.AddDuctwork(builder.Configuration);
 builder.Services.AddDocs(builder.Configuration);
-builder.Services.AddArPayments(builder.Configuration);
+builder.Services.AddArPayments();
+builder.Services.AddScoped<AIToolbox.Web.SchemaAdmin.SchemaStatusService>();
 
 builder.Services.AddHttpClient("AiProviders", client =>
 {
